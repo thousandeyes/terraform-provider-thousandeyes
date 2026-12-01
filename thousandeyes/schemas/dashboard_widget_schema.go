@@ -2,6 +2,7 @@ package schemas
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
@@ -26,6 +27,19 @@ func validateDashboardLabel(v interface{}, path string) ([]string, []error) {
 	}
 
 	return nil, nil
+}
+
+func colorGridOrderingSchema(description string, values ...string) *schema.Schema {
+	return &schema.Schema{
+		Type:         schema.TypeString,
+		Description:  description,
+		Optional:     true,
+		Computed:     true,
+		ValidateFunc: validation.StringInSlice(values, true),
+		DiffSuppressFunc: func(_ string, old, new string, _ *schema.ResourceData) bool {
+			return strings.EqualFold(old, new)
+		},
+	}
 }
 
 var DashboardWidgetSchema = DashboardWidgetSchemaType{
@@ -706,6 +720,22 @@ var DashboardWidgetSchema = DashboardWidgetSchemaType{
 					Description: "Maximum number of cards to display.",
 					Optional:    true,
 				},
+				"sort_by": colorGridOrderingSchema(
+					"Card sort criterion. Use `alphabetical` or `value` in any letter case. The API receives `Alphabetical` or `Value`.",
+					"alphabetical", "value",
+				),
+				"sort_direction": colorGridOrderingSchema(
+					"Card sort direction. Use `ascending` or `descending` in any letter case. The API receives `Ascending` or `Descending`.",
+					"ascending", "descending",
+				),
+				"sort_group_by": colorGridOrderingSchema(
+					"Card group sort criterion. Use `alphabetical` or `value` in any letter case. The API receives `Alphabetical` or `Value`.",
+					"alphabetical", "value",
+				),
+				"sort_group_direction": colorGridOrderingSchema(
+					"Card group sort direction. Use `ascending` or `descending` in any letter case. The API receives `Ascending` or `Descending`.",
+					"ascending", "descending",
+				),
 			},
 		},
 	},

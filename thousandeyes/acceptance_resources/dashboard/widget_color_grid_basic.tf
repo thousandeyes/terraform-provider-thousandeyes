@@ -25,10 +25,14 @@ resource "thousandeyes_dashboard" "test_dashboard_color_grid_widget" {
     }
 
     color_grid_config {
-      cards          = "COUNTRY"
-      group_cards_by = "TEST"
-      columns        = 2
-      limit          = 6
+      cards                = "COUNTRY"
+      group_cards_by       = "TEST"
+      columns              = 2
+      limit                = 6
+      sort_by              = "Value"
+      sort_direction       = "DESCENDING"
+      sort_group_by        = "Alphabetical"
+      sort_group_direction = "AsCeNdInG"
     }
   }
 }
