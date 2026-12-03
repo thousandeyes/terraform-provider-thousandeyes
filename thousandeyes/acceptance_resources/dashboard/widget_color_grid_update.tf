@@ -25,12 +25,16 @@ resource "thousandeyes_dashboard" "test_dashboard_color_grid_widget" {
     }
 
     color_grid_config {
-      min_scale      = 10
-      max_scale      = 200
-      cards          = "CONTINENT"
-      group_cards_by = "AGENT"
-      columns        = 1
-      limit          = 4
+      min_scale            = 10
+      max_scale            = 200
+      cards                = "CONTINENT"
+      group_cards_by       = "AGENT"
+      columns              = 1
+      limit                = 4
+      sort_by              = "alphabetical"
+      sort_direction       = "ascending"
+      sort_group_by        = "value"
+      sort_group_direction = "descending"
     }
   }
 }

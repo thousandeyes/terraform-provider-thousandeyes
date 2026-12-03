@@ -7,13 +7,22 @@ import (
 	"github.com/thousandeyes/terraform-provider-thousandeyes/thousandeyes/schemas"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	"github.com/thousandeyes/thousandeyes-sdk-go/v3/client"
 	"github.com/thousandeyes/thousandeyes-sdk-go/v3/tests"
 )
 
 func resourceRTPStream() *schema.Resource {
 	resource := schema.Resource{
-		Schema: ResourceSchemaBuild(tests.VoiceTestRequest{}, schemas.CommonSchema, nil),
+		Schema: ResourceSchemaBuild(tests.VoiceTestRequest{}, schemas.CommonSchema, map[string]*schema.Schema{
+			"port": {
+				Type:         schema.TypeInt,
+				Description:  "The destination port for the RTP stream (1024–65535). If omitted at creation, ThousandEyes selects the port.",
+				Optional:     true,
+				Computed:     true,
+				ValidateFunc: validation.IntBetween(1024, 65535),
+			},
+		}),
 		Create: resourceRTPStreamCreate,
 		Read:   resourceRTPStreamRead,
 		Update: resourceRTPStreamUpdate,

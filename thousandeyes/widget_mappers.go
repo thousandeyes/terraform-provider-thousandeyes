@@ -416,6 +416,18 @@ func mapColorGridWidget(widget dashboards.ApiWidget) (map[string]interface{}, er
 	if v, ok := w.GetLimitOk(); ok && v != nil {
 		config["limit"] = int(*v)
 	}
+	if v := colorGridSortFromAPI(string(w.GetSortBy())); v != "" {
+		config["sort_by"] = v
+	}
+	if v := colorGridSortFromAPI(string(w.GetSortDirection())); v != "" {
+		config["sort_direction"] = v
+	}
+	if v := colorGridSortFromAPI(string(w.GetSortGroupBy())); v != "" {
+		config["sort_group_by"] = v
+	}
+	if v := colorGridSortFromAPI(string(w.GetSortGroupDirection())); v != "" {
+		config["sort_group_direction"] = v
+	}
 	if len(config) > 0 {
 		data["color_grid_config"] = []interface{}{config}
 	}

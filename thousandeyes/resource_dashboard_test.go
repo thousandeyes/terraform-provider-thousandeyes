@@ -628,6 +628,10 @@ func TestAccThousandEyesDashboard(t *testing.T) {
 				resource.TestCheckResourceAttr(resourceNameColorGridWidget, "widgets.0.color_grid_config.0.group_cards_by", "TEST"),
 				resource.TestCheckResourceAttr(resourceNameColorGridWidget, "widgets.0.color_grid_config.0.columns", "2"),
 				resource.TestCheckResourceAttr(resourceNameColorGridWidget, "widgets.0.color_grid_config.0.limit", "6"),
+				resource.TestCheckResourceAttr(resourceNameColorGridWidget, "widgets.0.color_grid_config.0.sort_by", "value"),
+				resource.TestCheckResourceAttr(resourceNameColorGridWidget, "widgets.0.color_grid_config.0.sort_direction", "descending"),
+				resource.TestCheckResourceAttr(resourceNameColorGridWidget, "widgets.0.color_grid_config.0.sort_group_by", "alphabetical"),
+				resource.TestCheckResourceAttr(resourceNameColorGridWidget, "widgets.0.color_grid_config.0.sort_group_direction", "ascending"),
 			},
 			checkUpdateFunc: []resource.TestCheckFunc{
 				resource.TestCheckResourceAttr(resourceNameColorGridWidget, "title", "Test Dashboard Color Grid Widget (Updated)"),
@@ -640,6 +644,10 @@ func TestAccThousandEyesDashboard(t *testing.T) {
 				resource.TestCheckResourceAttr(resourceNameColorGridWidget, "widgets.0.color_grid_config.0.group_cards_by", "AGENT"),
 				resource.TestCheckResourceAttr(resourceNameColorGridWidget, "widgets.0.color_grid_config.0.columns", "1"),
 				resource.TestCheckResourceAttr(resourceNameColorGridWidget, "widgets.0.color_grid_config.0.limit", "4"),
+				resource.TestCheckResourceAttr(resourceNameColorGridWidget, "widgets.0.color_grid_config.0.sort_by", "alphabetical"),
+				resource.TestCheckResourceAttr(resourceNameColorGridWidget, "widgets.0.color_grid_config.0.sort_direction", "ascending"),
+				resource.TestCheckResourceAttr(resourceNameColorGridWidget, "widgets.0.color_grid_config.0.sort_group_by", "value"),
+				resource.TestCheckResourceAttr(resourceNameColorGridWidget, "widgets.0.color_grid_config.0.sort_group_direction", "descending"),
 			},
 		},
 		{

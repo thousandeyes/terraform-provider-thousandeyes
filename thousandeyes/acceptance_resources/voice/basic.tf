@@ -22,6 +22,7 @@ resource "thousandeyes_alert_rule" "test" {
 resource "thousandeyes_voice" "test" {
   test_name        = "User Acceptance Test - Voice"
   interval         = 120
+  port             = 49153
   alerts_enabled   = true
   target_agent_id  = data.thousandeyes_agent.arg_frankfurt.agent_id
   bgp_measurements = true

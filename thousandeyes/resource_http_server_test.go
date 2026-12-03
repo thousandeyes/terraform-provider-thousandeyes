@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/go-cty/cty"
@@ -15,6 +16,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/resource"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
+	"github.com/stretchr/testify/require"
 	"github.com/thousandeyes/thousandeyes-sdk-go/v3/client"
 	"github.com/thousandeyes/thousandeyes-sdk-go/v3/tests"
 )
@@ -412,6 +414,75 @@ func TestResourceHTTPServerReadRequestMethodStoresAPIValue(t *testing.T) {
 	if got := d.Get(httpServerRequestMethodField); got != "post" {
 		t.Fatalf("expected request_method post, got %v", got)
 	}
+}
+
+func TestHTTPServerDefaultAlertRulesStablePlanAfterApplyAndRefresh(t *testing.T) {
+	const response = `{
+        "testId": "http-test-id",
+        "testName": "http server",
+        "interval": 120,
+        "url": "https://www.thousandeyes.com",
+        "alertsEnabled": true,
+        "requestMethod": "get",
+        "agents": [{"agentId": "agent-1", "agentType": "Enterprise"}],
+        "alertRules": [{"ruleId": "default-rule-id"}]
+    }`
+	var creates, reads int
+	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		switch req.Method {
+		case http.MethodPost:
+			creates++
+			var payload map[string]json.RawMessage
+			if err := json.NewDecoder(req.Body).Decode(&payload); err != nil {
+				return nil, err
+			}
+			if ruleIDs, exists := payload["alertRules"]; exists {
+				return nil, fmt.Errorf("expected omitted alertRules on create, got %s", ruleIDs)
+			}
+		case http.MethodGet:
+			reads++
+		default:
+			return nil, fmt.Errorf("unexpected method %s", req.Method)
+		}
+		return jsonResponse(http.StatusOK, response), nil
+	})
+	apiClient := client.NewAPIClient(&client.Configuration{
+		AuthToken: "test-token", ServerURL: "https://api.invalid",
+		HTTPClient: &http.Client{Transport: transport}, Context: context.Background(),
+	})
+
+	r := resourceHTTPServer()
+	config := map[string]interface{}{
+		"test_name":      "http server",
+		"interval":       120,
+		"url":            "https://www.thousandeyes.com",
+		"alerts_enabled": true,
+		"agents":         []interface{}{"agent-1"},
+	}
+	data := schema.TestResourceDataRaw(t, r.Schema, config)
+	require.NoError(t, r.Create(data, apiClient))
+	refreshed := r.Data(data.State())
+	require.NoError(t, r.Read(refreshed, apiClient))
+	require.Equal(t, 1, creates)
+	require.Equal(t, 2, reads)
+	require.Equal(t, []interface{}{"default-rule-id"}, refreshed.Get("alert_rules").(*schema.Set).List())
+
+	state := refreshed.State()
+	diff, err := r.Diff(context.Background(), state, terraform.NewResourceConfigRaw(config), apiClient)
+	require.NoError(t, err)
+	if diff != nil {
+		for attr := range diff.Attributes {
+			require.False(t, strings.HasPrefix(attr, "alert_rules."), "unexpected plan change for %s", attr)
+		}
+	}
+
+	// An explicitly configured empty set must still plan to clear the rule.
+	config["alert_rules"] = []interface{}{}
+	diff, err = r.Diff(context.Background(), state, terraform.NewResourceConfigRaw(config), apiClient)
+	require.NoError(t, err)
+	require.NotNil(t, diff)
+	require.Contains(t, diff.Attributes, "alert_rules.#")
+	require.Equal(t, "0", diff.Attributes["alert_rules.#"].New)
 }
 
 func TestHTTPServerUpdateOmitsAlertRulesAfterEmptyRefresh(t *testing.T) {

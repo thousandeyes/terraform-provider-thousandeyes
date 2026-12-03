@@ -499,8 +499,7 @@ func FixReadValues(ctx context.Context, targetMaps map[string]map[string]interfa
 			}
 		}
 
-	// Remove all alert rule fields except for rule ID. Ignore default rules.
-	// Remove all alert rule fields except for rule ID.
+	// Keep the IDs of all assigned rules, including API-selected defaults.
 	case "alert_rules":
 		for i, v := range m.([]interface{}) {
 			rule := v.(map[string]interface{})

@@ -303,6 +303,18 @@ func buildColorGridWidget(data map[string]interface{}) dashboards.ApiWidget {
 		if v := getIntValue(config, "limit"); v != 0 {
 			widget.SetLimit(int32(v))
 		}
+		if v := colorGridAPISortProperty(getStringValue(config, "sort_by")); v != "" {
+			widget.SetSortBy(v)
+		}
+		if v := colorGridAPISortDirection(getStringValue(config, "sort_direction")); v != "" {
+			widget.SetSortDirection(v)
+		}
+		if v := colorGridAPISortProperty(getStringValue(config, "sort_group_by")); v != "" {
+			widget.SetSortGroupBy(v)
+		}
+		if v := colorGridAPISortDirection(getStringValue(config, "sort_group_direction")); v != "" {
+			widget.SetSortGroupDirection(v)
+		}
 	}
 
 	return dashboards.ApiColorGridWidgetAsApiWidget(widget)
