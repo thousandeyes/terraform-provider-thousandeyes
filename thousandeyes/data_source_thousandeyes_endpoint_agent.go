@@ -236,9 +236,9 @@ func validateEndpointTestLookupResult(testID, testName string, matches int) erro
 	}
 	if matches > 1 {
 		if testID != "" {
-			return fmt.Errorf("Endpoint test ID %q matched %d tests", testID, matches)
+			return fmt.Errorf("endpoint test ID %q matched %d tests", testID, matches)
 		}
-		return fmt.Errorf("Endpoint test name %q matched %d tests; use test_id to select a unique test", testName, matches)
+		return fmt.Errorf("endpoint test name %q matched %d tests; use test_id to select a unique test", testName, matches)
 	}
 	return nil
 }
