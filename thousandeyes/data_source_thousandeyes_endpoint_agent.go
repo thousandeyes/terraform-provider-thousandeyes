@@ -115,7 +115,7 @@ func dataSourceThousandeyesEndpointScheduledTest() *schema.Resource {
 	return &schema.Resource{
 		Read:        dataSourceThousandeyesEndpointScheduledTestRead,
 		Schema:      endpointTestLookupSchema(),
-		Description: "Looks up a scheduled Endpoint test by ID or exact name. When configured, account_group_id (or TE_AID) scopes the lookup. A missing test or ambiguous name returns an error; use test_id when names are ambiguous.",
+		Description: "Looks up a scheduled Endpoint test using exactly one of test_id or test_name; test_name matching is exact. When configured, account_group_id (or TE_AID) scopes the lookup. A missing test or ambiguous name returns an error; use test_id to select a unique test.",
 	}
 }
 
@@ -173,7 +173,7 @@ func dataSourceThousandeyesEndpointDynamicTest() *schema.Resource {
 	return &schema.Resource{
 		Read:        dataSourceThousandeyesEndpointDynamicTestRead,
 		Schema:      endpointTestLookupSchema(),
-		Description: "Looks up a dynamic Endpoint Agent-to-Server test by ID or exact name. When configured, account_group_id (or TE_AID) scopes the lookup. A missing test or ambiguous name returns an error; use test_id when names are ambiguous.",
+		Description: "Looks up a dynamic Endpoint Agent-to-Server test using exactly one of test_id or test_name; test_name matching is exact. When configured, account_group_id (or TE_AID) scopes the lookup. A missing test or ambiguous name returns an error; use test_id to select a unique test.",
 	}
 }
 
