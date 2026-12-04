@@ -59,6 +59,21 @@ resource "thousandeyes_http_server" "example_http_server_test" {
 }
 ```
 
+Example of looking up a configured synthetic test:
+
+```hcl
+data "thousandeyes_test" "api" {
+  test_name = "Production API availability"
+}
+
+output "test_id" {
+  value = data.thousandeyes_test.api.test_id
+}
+```
+
+Provide exactly one of `test_id` or `test_name`. Name matching is exact; saved events are excluded. A missing test or ambiguous name returns an error. Use `test_id` to select a unique test when names are ambiguous.
+When `account_group_id` (or `TE_AID`) is configured, the lookup is scoped to that account group.
+
 ### Supported tests
 - [X] agent-to-agent
 - [X] agent-to-server

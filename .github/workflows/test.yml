@@ -47,6 +47,10 @@ jobs:
         env:
           TE_TOKEN: ${{ secrets.TE_TOKEN }}
           TE_AID: ${{ secrets.TE_AID }}
+          TE_CLOUD_TEST_ID: ${{ secrets.TE_CLOUD_TEST_ID }}
+          TE_ENTERPRISE_TEST_ID: ${{ secrets.TE_ENTERPRISE_TEST_ID }}
+          TE_ENDPOINT_SCHEDULED_TEST_ID: ${{ secrets.TE_ENDPOINT_SCHEDULED_TEST_ID }}
+          TE_ENDPOINT_DYNAMIC_TEST_ID: ${{ secrets.TE_ENDPOINT_DYNAMIC_TEST_ID }}
           TE_ENDPOINT_AGENT_ID: ${{ secrets.TE_ENDPOINT_AGENT_ID }}
           TE_API_ENDPOINT: 'https://api.stg.thousandeyes.com/v7'
           TE_ENDPOINT_AGENT_NAME: ${{ secrets.TE_ENDPOINT_AGENT_NAME }}
