@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"regexp"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/go-cty/cty"
@@ -1808,6 +1809,16 @@ func testAccAlertRulesOmitted(
 					}
 					if len(ids) == 0 {
 						return fmt.Errorf("created test %s returned no alert rules", resourceName)
+					}
+					var stateIDs []string
+					for attr, id := range s.RootModule().Resources[resourceName].Primary.Attributes {
+						if strings.HasPrefix(attr, "alert_rules.") && attr != "alert_rules.#" {
+							stateIDs = append(stateIDs, id)
+						}
+					}
+					sort.Strings(stateIDs)
+					if !equalStringSlices(ids, stateIDs) {
+						return fmt.Errorf("expected alert-rule IDs %v in %s state, got %v", ids, resourceName, stateIDs)
 					}
 					createdAlertRules = ids
 					return nil

@@ -39,6 +39,26 @@ func TestDashboardWidgetSchemaColorGridColumnsIsComputed(t *testing.T) {
 	assert.False(t, unitSchema.Computed)
 }
 
+func TestDashboardWidgetSchemaColorGridOrderingValidation(t *testing.T) {
+	for _, tc := range []struct {
+		field string
+		value string
+	}{
+		{"sort_by", "VaLuE"},
+		{"sort_direction", "DESCENDING"},
+		{"sort_group_by", "Alphabetical"},
+		{"sort_group_direction", "AsCeNdInG"},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			field := getNestedSchemaProperty(t, DashboardWidgetSchema["color_grid_config"], tc.field)
+			_, errs := field.ValidateFunc(tc.value, tc.field)
+			require.Empty(t, errs)
+			_, errs = field.ValidateFunc("invalid", tc.field)
+			require.NotEmpty(t, errs)
+		})
+	}
+}
+
 func TestDashboardWidgetSchemaAlertListAlertTypesIsComputed(t *testing.T) {
 	alertListSchema := DashboardWidgetSchema["alert_list_config"]
 	require.NotNil(t, alertListSchema)

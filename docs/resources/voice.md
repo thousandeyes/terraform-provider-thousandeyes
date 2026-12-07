@@ -14,6 +14,7 @@ This resource allows you to create a RTP Stream test. This test type measures th
 resource "thousandeyes_voice" "example_voice_test" {
   test_name        = "Example RTP stream test set from Terraform provider"
   interval         = 120
+  port             = 49153
   alerts_enabled   = false
   bgp_measurements = true
   use_public_bgp   = true
@@ -45,6 +46,7 @@ resource "thousandeyes_voice" "example_voice_test" {
 - `jitter_buffer` (Number) The de-jitter buffer size, in seconds (0 to 150).
 - `monitors` (Set of String) Contains list of BGP monitor IDs (get `monitorId` from `/monitors` endpoint)
 - `num_path_traces` (Number) The number of path traces.
+- `port` (Number) The destination port for the RTP stream (1024–65535). If omitted at creation, ThousandEyes selects the port.
 - `randomized_start_time` (Boolean) Indicates whether agents should randomize the start time in each test round.
 - `shared_with_accounts` (Set of String) List of accounts
 - `test_name` (String) The name of the test.

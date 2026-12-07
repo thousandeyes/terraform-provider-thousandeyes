@@ -229,6 +229,10 @@ Optional:
 - `limit` (Number) Maximum number of cards to display.
 - `max_scale` (Number) Maximum scale value.
 - `min_scale` (Number) Minimum scale value.
+- `sort_by` (String) Card sort criterion. Use `alphabetical` or `value` in any letter case. The API receives `Alphabetical` or `Value`.
+- `sort_direction` (String) Card sort direction. Use `ascending` or `descending` in any letter case. The API receives `Ascending` or `Descending`.
+- `sort_group_by` (String) Card group sort criterion. Use `alphabetical` or `value` in any letter case. The API receives `Alphabetical` or `Value`.
+- `sort_group_direction` (String) Card group sort direction. Use `ascending` or `descending` in any letter case. The API receives `Ascending` or `Descending`.
 - `unit` (String) Unit for the scale.
 
 Read-Only:
