@@ -71,7 +71,7 @@ output "test_id" {
 }
 ```
 
-Provide exactly one of `test_id` or `test_name`. Name matching is exact; saved events are excluded. A missing test or ambiguous name returns an error. Use `test_id` to select a unique test when names are ambiguous.
+Set `test_name` to the exact name of the configured test. Saved events are excluded. A missing test returns an error; if multiple tests match, the first match is returned. The matching test ID is available as `test_id`.
 When `account_group_id` (or `TE_AID`) is configured, the lookup is scoped to that account group.
 
 ### Supported tests

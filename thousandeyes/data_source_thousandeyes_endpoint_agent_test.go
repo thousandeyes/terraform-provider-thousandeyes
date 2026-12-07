@@ -250,28 +250,6 @@ func TestDataSourceThousandeyesTestRead_LookupByExactNameExcludesSavedEvents(t *
 	}
 }
 
-func TestDataSourceThousandeyesTestRead_LookupByID(t *testing.T) {
-	const testID = "test-456"
-	transport := endpointAgentRoundTripFunc(func(r *http.Request) (*http.Response, error) {
-		return endpointAgentJSONResponse(http.StatusOK, `{
-			"tests": [
-				{"testId":"test-123","testName":"Other test","type":"http-server"},
-				{"testId":"test-456","testName":"Target test","type":"http-server"}
-			]
-		}`), nil
-	})
-	d := schema.TestResourceDataRaw(t, dataSourceThousandeyesTest().Schema, map[string]interface{}{
-		"test_id": testID,
-	})
-
-	if err := dataSourceThousandeyesTestRead(d, newEndpointAgentTestClient(transport, "")); err != nil {
-		t.Fatalf("expected ID lookup to succeed, got %v", err)
-	}
-	if d.Id() != testID || d.Get("test_name").(string) != "Target test" {
-		t.Fatalf("unexpected lookup result: ID %q, name %q", d.Id(), d.Get("test_name"))
-	}
-}
-
 func TestDataSourceThousandeyesTestRead_NotFound(t *testing.T) {
 	transport := endpointAgentRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 		return endpointAgentJSONResponse(http.StatusOK, `{"tests":[{"testId":"other","testName":"Other test"}]}`), nil
@@ -286,7 +264,7 @@ func TestDataSourceThousandeyesTestRead_NotFound(t *testing.T) {
 	}
 }
 
-func TestDataSourceThousandeyesTestRead_AmbiguousName(t *testing.T) {
+func TestDataSourceThousandeyesTestRead_UsesFirstExactNameMatch(t *testing.T) {
 	transport := endpointAgentRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 		return endpointAgentJSONResponse(http.StatusOK, `{
 			"tests": [
@@ -299,9 +277,11 @@ func TestDataSourceThousandeyesTestRead_AmbiguousName(t *testing.T) {
 		"test_name": "Duplicate",
 	})
 
-	err := dataSourceThousandeyesTestRead(d, newEndpointAgentTestClient(transport, ""))
-	if err == nil || !strings.Contains(err.Error(), "use test_id") {
-		t.Fatalf("expected ambiguity error to recommend test_id, got %v", err)
+	if err := dataSourceThousandeyesTestRead(d, newEndpointAgentTestClient(transport, "")); err != nil {
+		t.Fatalf("expected first exact-name match to succeed, got %v", err)
+	}
+	if got := d.Get("test_id").(string); got != "test-1" {
+		t.Fatalf("expected first matching test ID test-1, got %q", got)
 	}
 }
 
@@ -310,7 +290,7 @@ func TestDataSourceThousandeyesTestRead_PropagatesAPIError(t *testing.T) {
 		return endpointAgentJSONResponse(http.StatusInternalServerError, `{"error":"temporary failure"}`), nil
 	})
 	d := schema.TestResourceDataRaw(t, dataSourceThousandeyesTest().Schema, map[string]interface{}{
-		"test_id": "test-123",
+		"test_name": "Production API",
 	})
 
 	if err := dataSourceThousandeyesTestRead(d, newEndpointAgentTestClient(transport, "")); err == nil {
@@ -323,8 +303,7 @@ func TestDataSourceThousandeyesTestRead_RejectsInvalidSelector(t *testing.T) {
 		name   string
 		config map[string]interface{}
 	}{
-		{name: "missing selector", config: map[string]interface{}{}},
-		{name: "both selectors", config: map[string]interface{}{"test_id": "test-123", "test_name": "Target"}},
+		{name: "missing test name", config: map[string]interface{}{}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -333,8 +312,8 @@ func TestDataSourceThousandeyesTestRead_RejectsInvalidSelector(t *testing.T) {
 			})
 			d := schema.TestResourceDataRaw(t, dataSourceThousandeyesTest().Schema, tt.config)
 			err := dataSourceThousandeyesTestRead(d, newEndpointAgentTestClient(transport, ""))
-			if err == nil || !strings.Contains(err.Error(), "exactly one of test_id or test_name") {
-				t.Fatalf("expected selector validation error, got %v", err)
+			if err == nil || !strings.Contains(err.Error(), "test_name must be set") {
+				t.Fatalf("expected missing-name validation error, got %v", err)
 			}
 		})
 	}
@@ -345,92 +324,60 @@ func TestAccThousandEyesTestDataSource(t *testing.T) {
 		t.Skip("Acceptance tests skipped unless env 'TF_ACC' set")
 	}
 
-	testCases := []struct {
-		name        string
-		testIDEnv   string
-		description string
-	}{
-		{name: "cloud-agent", testIDEnv: "TE_CLOUD_TEST_ID", description: "an existing synthetic test using Cloud Agents"},
-		{name: "enterprise-agent", testIDEnv: "TE_ENTERPRISE_TEST_ID", description: "an existing synthetic test using Enterprise Agents"},
-	}
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			testID := os.Getenv(tc.testIDEnv)
-			if testID == "" {
-				t.Skipf("set %s to the ID of %s to run this acceptance test", tc.testIDEnv, tc.description)
-			}
-			token := os.Getenv("TE_TOKEN")
-			if token == "" {
-				t.Fatal("TE_TOKEN must be set to run this acceptance test")
-			}
+	const testName = "Terraform Provider Acceptance - Synthetic HTTP"
 
-			config := fmt.Sprintf(`
-provider "thousandeyes" {
-  token = %q
-}
+	config := fmt.Sprintf(`
+provider "thousandeyes" {}
 
 data "thousandeyes_test" "selected" {
-  test_id = %q
+  test_name = %q
 }
-`, token, testID)
+`, testName)
 
-			resource.Test(t, resource.TestCase{
-				PreCheck:          func() { testAccPreCheck(t) },
-				ProviderFactories: providerFactories,
-				Steps: []resource.TestStep{{
-					Config: config,
-					Check: resource.ComposeTestCheckFunc(
-						resource.TestCheckResourceAttr("data.thousandeyes_test.selected", "test_id", testID),
-						resource.TestCheckResourceAttrSet("data.thousandeyes_test.selected", "test_name"),
-					),
-				}},
-			})
-		})
-	}
+	resource.Test(t, resource.TestCase{
+		PreCheck:          func() { testAccPreCheck(t) },
+		ProviderFactories: providerFactories,
+		Steps: []resource.TestStep{{
+			Config: config,
+			Check: resource.ComposeTestCheckFunc(
+				resource.TestCheckResourceAttr("data.thousandeyes_test.selected", "test_name", testName),
+				resource.TestCheckResourceAttrSet("data.thousandeyes_test.selected", "test_id"),
+			),
+		}},
+	})
 }
 
 func TestAccThousandEyesEndpointTestDataSources(t *testing.T) {
 	if os.Getenv("TF_ACC") == "" {
 		t.Skip("Acceptance tests skipped unless env 'TF_ACC' set")
 	}
-	if os.Getenv("TE_TOKEN") == "" {
-		t.Fatal("TE_TOKEN must be set to run Endpoint data source acceptance tests")
-	}
 
 	testCases := []struct {
-		name        string
-		testIDEnv   string
-		dataSource  string
-		description string
+		name       string
+		dataSource string
+		testName   string
 	}{
 		{
-			name:        "scheduled",
-			testIDEnv:   "TE_ENDPOINT_SCHEDULED_TEST_ID",
-			dataSource:  "thousandeyes_endpoint_scheduled_test",
-			description: "an existing scheduled Endpoint test",
+			name:       "scheduled",
+			dataSource: "thousandeyes_endpoint_scheduled_test",
+			testName:   "Terraform Provider Acceptance - Endpoint Scheduled",
 		},
 		{
-			name:        "dynamic",
-			testIDEnv:   "TE_ENDPOINT_DYNAMIC_TEST_ID",
-			dataSource:  "thousandeyes_endpoint_dynamic_test",
-			description: "an existing dynamic Endpoint Agent-to-Server test",
+			name:       "dynamic",
+			dataSource: "thousandeyes_endpoint_dynamic_test",
+			testName:   "Terraform Provider Acceptance - Endpoint Dynamic",
 		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			testID := os.Getenv(tc.testIDEnv)
-			if testID == "" {
-				t.Skipf("set %s to the ID of %s to run this acceptance test", tc.testIDEnv, tc.description)
-			}
-
 			config := fmt.Sprintf(`
 provider "thousandeyes" {}
 
 data "%s" "selected" {
-  test_id = %q
+  test_name = %q
 }
-`, tc.dataSource, testID)
+`, tc.dataSource, tc.testName)
 
 			resource.Test(t, resource.TestCase{
 				PreCheck:          func() { testAccPreCheck(t) },
@@ -438,8 +385,8 @@ data "%s" "selected" {
 				Steps: []resource.TestStep{{
 					Config: config,
 					Check: resource.ComposeTestCheckFunc(
-						resource.TestCheckResourceAttr("data."+tc.dataSource+".selected", "test_id", testID),
-						resource.TestCheckResourceAttrSet("data."+tc.dataSource+".selected", "test_name"),
+						resource.TestCheckResourceAttr("data."+tc.dataSource+".selected", "test_name", tc.testName),
+						resource.TestCheckResourceAttrSet("data."+tc.dataSource+".selected", "test_id"),
 					),
 				}},
 			})
@@ -471,43 +418,29 @@ func TestDataSourceEndpointTestLookups(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, lookup := range []struct {
-				name          string
-				response      string
-				wantErr       string
-				wantID        string
-				selector      string
-				selectorValue string
-				wantName      string
+				name     string
+				response string
+				wantErr  string
+				wantID   string
+				testName string
 			}{
 				{
-					name:          "matches exact name and applies account group",
-					response:      `{"tests":[{"testId":"endpoint-test-1","testName":"Production endpoint","type":"agent-to-server"}]}`,
-					wantID:        "endpoint-test-1",
-					selector:      "test_name",
-					selectorValue: "Production endpoint",
-					wantName:      "Production endpoint",
+					name:     "matches exact name and applies account group",
+					response: `{"tests":[{"testId":"endpoint-test-1","testName":"Production endpoint","type":"agent-to-server"}]}`,
+					wantID:   "endpoint-test-1",
+					testName: "Production endpoint",
 				},
 				{
-					name:          "matches ID",
-					response:      `{"tests":[{"testId":"other","testName":"Other","type":"agent-to-server"},{"testId":"endpoint-test-1","testName":"Production endpoint","type":"agent-to-server"}]}`,
-					wantID:        "endpoint-test-1",
-					selector:      "test_id",
-					selectorValue: "endpoint-test-1",
-					wantName:      "Production endpoint",
+					name:     "uses first match when names are duplicated",
+					response: `{"tests":[{"testId":"endpoint-test-1","testName":"Duplicate","type":"agent-to-server"},{"testId":"endpoint-test-2","testName":"Duplicate","type":"agent-to-server"}]}`,
+					wantID:   "endpoint-test-1",
+					testName: "Duplicate",
 				},
 				{
-					name:          "missing test",
-					response:      `{"tests":[{"testId":"other","testName":"Other","type":"agent-to-server"}]}`,
-					wantErr:       `exact name "Missing"`,
-					selector:      "test_name",
-					selectorValue: "Missing",
-				},
-				{
-					name:          "ambiguous name",
-					response:      `{"tests":[{"testId":"endpoint-test-1","testName":"Duplicate","type":"agent-to-server"},{"testId":"endpoint-test-2","testName":"Duplicate","type":"agent-to-server"}]}`,
-					wantErr:       "use test_id",
-					selector:      "test_name",
-					selectorValue: "Duplicate",
+					name:     "missing test",
+					response: `{"tests":[{"testId":"other","testName":"Other","type":"agent-to-server"}]}`,
+					wantErr:  `exact name "Missing"`,
+					testName: "Missing",
 				},
 			} {
 				t.Run(lookup.name, func(t *testing.T) {
@@ -522,7 +455,7 @@ func TestDataSourceEndpointTestLookups(t *testing.T) {
 						return endpointAgentJSONResponse(http.StatusOK, lookup.response), nil
 					})
 					d := schema.TestResourceDataRaw(t, tc.new().Schema, map[string]interface{}{
-						lookup.selector: lookup.selectorValue,
+						"test_name": lookup.testName,
 					})
 					err := tc.read(d, newEndpointAgentTestClient(transport, aid))
 					if lookup.wantErr != "" {
@@ -537,8 +470,8 @@ func TestDataSourceEndpointTestLookups(t *testing.T) {
 					if d.Id() != lookup.wantID || d.Get("test_id").(string) != lookup.wantID {
 						t.Fatalf("expected test ID %q, got Terraform ID %q and test_id %q", lookup.wantID, d.Id(), d.Get("test_id").(string))
 					}
-					if got := d.Get("test_name").(string); got != lookup.wantName {
-						t.Fatalf("expected test_name %q, got %q", lookup.wantName, got)
+					if got := d.Get("test_name").(string); got != lookup.testName {
+						t.Fatalf("expected test_name %q, got %q", lookup.testName, got)
 					}
 				})
 			}
