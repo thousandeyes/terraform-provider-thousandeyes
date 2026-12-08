@@ -247,17 +247,15 @@ func ResourceRead(ctx context.Context, d *schema.ResourceData, structPtr interfa
 	t := reflect.TypeOf(v.Interface())
 
 	targetMaps := getTargetFieldsMaps(d, structPtr)
+	// Even an empty raw state carries the type of the resource schema.
+	stateFields := d.GetRawState().Type().AttributeTypes()
+	rawConfig := d.GetRawConfig()
 
 	for i := 0; i < v.NumField(); i++ {
 		tag := GetJSONKey(t.Field(i))
 		tfName := CamelCaseToUnderscore(tag)
-		_, ok := d.GetOk(tfName)
 
 		if slices.Contains(sensitiveFields, tfName) {
-			continue
-		}
-		// Some SDK models expose legacy labels that not every resource manages.
-		if tfName == "labels" && !resourceDataHasField(d, tfName) {
 			continue
 		}
 
@@ -265,11 +263,7 @@ func ResourceRead(ctx context.Context, d *schema.ResourceData, structPtr interfa
 			continue
 		}
 
-		val, err := ReadValue(v.Field(i).Interface())
-		if err != nil {
-			return err
-		}
-		if tfName == "agents" && resourceDataHasField(d, "agent_interfaces") {
+		if _, hasAgentInterfaces := stateFields["agent_interfaces"]; tfName == "agents" && hasAgentInterfaces {
 			agents, ok := v.Field(i).Interface().([]tests.TestAgentResponse)
 			if ok {
 				if err := d.Set("agent_interfaces", flattenAgentInterfaces(agents)); err != nil {
@@ -278,8 +272,33 @@ func ResourceRead(ctx context.Context, d *schema.ResourceData, structPtr interfa
 			}
 		}
 
-		isConfigured := ok
-		if rawConfig := d.GetRawConfig(); !rawConfig.IsNull() && rawConfig.IsKnown() {
+		// Some API fields are renamed or collected into a nested Terraform block.
+		destination := terraformReadFieldName(tfName)
+		for target, fields := range targetMaps {
+			if _, ok := fields[tfName]; ok {
+				destination = target
+				break
+			}
+		}
+		fieldType, managed := stateFields[destination]
+		if !managed {
+			continue
+		}
+		// Raw state also carries Terraform's implicit ID. GetOk returns nil
+		// for an attribute that is absent from the provider's writable schema.
+		current, isConfigured := d.GetOk(destination)
+		if current == nil {
+			continue
+		}
+		if destination != tfName {
+			_, isConfigured = d.GetOk(tfName)
+		}
+
+		val, err := ReadValue(v.Field(i).Interface())
+		if err != nil {
+			return err
+		}
+		if !rawConfig.IsNull() && rawConfig.IsKnown() {
 			if ty := rawConfig.Type(); ty.IsObjectType() && ty.HasAttribute(tfName) {
 				v := rawConfig.GetAttr(tfName)
 				isConfigured = v.IsKnown() && !v.IsNull()
@@ -294,6 +313,7 @@ func ResourceRead(ctx context.Context, d *schema.ResourceData, structPtr interfa
 			continue
 		}
 
+		val = filterReadValueBySchema(val, fieldType)
 		val = preserveNestedSensitiveFields(d, tfName, val)
 
 		err = d.Set(tfName, val)
@@ -303,12 +323,47 @@ func ResourceRead(ctx context.Context, d *schema.ResourceData, structPtr interfa
 	}
 
 	for k, v := range targetMaps {
-		if err := d.Set(k, []interface{}{v}); err != nil {
+		fieldType, managed := stateFields[k]
+		if !managed {
+			continue
+		}
+		val := filterReadValueBySchema([]interface{}{v}, fieldType)
+		if err := d.Set(k, val); err != nil {
 			return err
 		}
 	}
 
 	return nil
+}
+
+// filterReadValueBySchema removes extra keys from nested blocks. Map attributes
+// can have arbitrary keys, so only object fields are filtered.
+func filterReadValueBySchema(value interface{}, fieldType cty.Type) interface{} {
+	switch value := value.(type) {
+	case []interface{}:
+		if fieldType.IsListType() || fieldType.IsSetType() {
+			elementType := fieldType.ElementType()
+			if !elementType.IsPrimitiveType() && len(value) != 0 {
+				filtered := make([]interface{}, len(value))
+				for i, element := range value {
+					filtered[i] = filterReadValueBySchema(element, elementType)
+				}
+				return filtered
+			}
+		}
+	case map[string]interface{}:
+		if fieldType.IsObjectType() {
+			fields := fieldType.AttributeTypes()
+			filtered := make(map[string]interface{}, len(value))
+			for name, element := range value {
+				if elementType, ok := fields[name]; ok {
+					filtered[name] = filterReadValueBySchema(element, elementType)
+				}
+			}
+			return filtered
+		}
+	}
+	return value
 }
 
 // preserveNestedSensitiveFields injects current state values for sensitive
@@ -400,6 +455,23 @@ func serverHost(server string) string {
 	return server
 }
 
+func terraformReadFieldName(name string) string {
+	switch name {
+	case "login_account_group":
+		return "login_account_group_id"
+	case "all_account_group_roles":
+		return "all_account_group_role_ids"
+	case "tests":
+		return "test_ids"
+	case "_links":
+		return "link"
+	case "o_auth":
+		return "oauth"
+	default:
+		return name
+	}
+}
+
 // FixReadValues adjusts certain values returned from ThousandEyes to make them
 // processable by this Terraform plugin.  This includes removing extraneous
 // information that ThousandEyes returns when querying certain resources (ie,
@@ -419,7 +491,9 @@ func FixReadValues(ctx context.Context, targetMaps map[string]map[string]interfa
 		}
 	}
 
-	switch *name {
+	apiField := *name
+	*name = terraformReadFieldName(apiField)
+	switch apiField {
 	// Remove all fields from user definitions except for user ID.
 	case "users":
 		for i, v := range m.([]interface{}) {
@@ -436,14 +510,12 @@ func FixReadValues(ctx context.Context, targetMaps map[string]map[string]interfa
 
 	// Get login account group ID
 	case "login_account_group":
-		*name = "login_account_group_id"
 		if lag, ok := m.(map[string]interface{}); ok {
 			m = lag["aid"]
 		}
 
 	// Remove all fields from all account group roles definitions except for ID.
 	case "all_account_group_roles":
-		*name = "all_account_group_role_ids"
 		for i, v := range m.([]interface{}) {
 			role := v.(map[string]interface{})
 			m.([]interface{})[i] = role["role_id"]
@@ -732,14 +804,12 @@ func FixReadValues(ctx context.Context, targetMaps map[string]map[string]interfa
 		}
 
 	case "tests":
-		*name = "test_ids"
 		for i, v := range m.([]interface{}) {
 			test := v.(map[string]interface{})
 			m.([]interface{})[i] = test["test_id"]
 		}
 
 	case "_links":
-		*name = "link"
 		if self, ok := m.(map[string]interface{})["self"].(map[string]interface{}); ok {
 			m = self["href"]
 		}
@@ -805,7 +875,6 @@ func FixReadValues(ctx context.Context, targetMaps map[string]map[string]interfa
 		}
 
 	case "o_auth":
-		*name = "oauth"
 		if m == nil {
 			return nil, nil
 		}
@@ -854,19 +923,21 @@ func unwrapSDKNullable(value interface{}) (interface{}, bool) {
 // a struct results in the JSON tag name (instead of the Terraform config key)
 // being used for schema lookups.
 func ReadValue(structPtr interface{}) (interface{}, error) {
+	v := reflect.Indirect(reflect.ValueOf(structPtr))
+	if !v.IsValid() {
+		return nil, nil
+	}
 	if value, ok := unwrapSDKNullable(structPtr); ok {
 		return value, nil
 	}
 
 	var err error
-	v := reflect.Indirect(reflect.ValueOf(structPtr))
-	t := reflect.TypeOf(v.Interface())
-	eltype := v.Type()
+	t := v.Type()
 	switch t.Kind() {
 	case reflect.Struct:
 		// For structs, return a map with key names set to be translations of
 		// the JSON key names.
-		if (eltype == reflect.TypeOf(time.Time{})) {
+		if t == reflect.TypeOf(time.Time{}) {
 			return structPtr, nil
 		}
 		newMap := make(map[string]interface{})

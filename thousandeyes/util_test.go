@@ -541,6 +541,153 @@ func TestResourceRead(t *testing.T) {
 	}
 }
 
+func TestResourceReadIgnoresAdditiveSDKFieldsOnRefresh(t *testing.T) {
+	type testReference struct {
+		TestID string `json:"testId"`
+	}
+	remote := struct {
+		Name          string          `json:"name"`
+		FutureSetting string          `json:"futureSetting"`
+		DownloadLimit string          `json:"downloadLimit"`
+		ID            string          `json:"id"`
+		Tests         []testReference `json:"tests"`
+	}{
+		Name:          "retained name",
+		FutureSetting: "new SDK field",
+		DownloadLimit: "unlimited",
+		ID:            "sdk-id",
+		Tests:         []testReference{{TestID: "test-1"}},
+	}
+	r := &schema.Resource{
+		Schema: map[string]*schema.Schema{
+			"name": {Type: schema.TypeString, Required: true},
+			"test_ids": {
+				Type:     schema.TypeSet,
+				Computed: true,
+				Elem:     &schema.Schema{Type: schema.TypeString},
+			},
+		},
+		Read: func(d *schema.ResourceData, _ interface{}) error {
+			return ResourceRead(context.Background(), d, &remote)
+		},
+	}
+	configuredName := remote.Name
+	config := map[string]interface{}{"name": configuredName}
+	prior := schema.TestResourceDataRaw(t, r.Schema, config)
+	prior.SetId("resource-1")
+	state := prior.State()
+	// Terraform Core includes its implicit ID in the raw state type.
+	state.RawState = cty.ObjectVal(map[string]cty.Value{
+		"id":       cty.StringVal(state.ID),
+		"name":     cty.StringVal(remote.Name),
+		"test_ids": cty.NullVal(cty.Set(cty.String)),
+	})
+
+	refreshed, diags := r.RefreshWithoutUpgrade(context.Background(), state, nil)
+	require.False(t, diags.HasError(), "refresh failed: %v", diags)
+	require.NotNil(t, refreshed)
+	require.Equal(t, "resource-1", refreshed.ID)
+	require.Equal(t, remote.Name, refreshed.Attributes["name"])
+	require.NotContains(t, refreshed.Attributes, "future_setting")
+	require.NotContains(t, refreshed.Attributes, "download_limit")
+	require.Equal(t, []interface{}{"test-1"}, r.Data(refreshed).Get("test_ids").(*schema.Set).List())
+
+	diff, err := r.Diff(context.Background(), refreshed, terraform.NewResourceConfigRaw(config), nil)
+	require.NoError(t, err)
+	require.True(t, diff == nil || diff.Empty(), "expected an unchanged plan, got %v", diff)
+
+	remote.Name = "name changed outside Terraform"
+	remote.FutureSetting = "changed extra SDK field"
+	drifted, diags := r.RefreshWithoutUpgrade(context.Background(), refreshed, nil)
+	require.False(t, diags.HasError(), "refresh with drift failed: %v", diags)
+	require.NotNil(t, drifted)
+	require.Equal(t, remote.Name, drifted.Attributes["name"])
+	require.NotContains(t, drifted.Attributes, "future_setting")
+
+	diff, err = r.Diff(context.Background(), drifted, terraform.NewResourceConfigRaw(config), nil)
+	require.NoError(t, err)
+	require.NotNil(t, diff)
+	require.Len(t, diff.Attributes, 1)
+	require.Contains(t, diff.Attributes, "name")
+	require.Equal(t, remote.Name, diff.Attributes["name"].Old)
+	require.Equal(t, configuredName, diff.Attributes["name"].New)
+}
+
+func TestResourceReadIgnoresAdditiveSDKNestedFields(t *testing.T) {
+	type option struct {
+		Enabled       bool      `json:"enabled"`
+		FutureSetting string    `json:"futureSetting"`
+		FutureValues  []*string `json:"futureValues"`
+	}
+	type settings struct {
+		Options    []option          `json:"options"`
+		Headers    map[string]string `json:"headers"`
+		FutureFlag bool              `json:"futureFlag"`
+	}
+	remote := struct {
+		Settings []settings `json:"settings"`
+	}{
+		Settings: []settings{{
+			Options: []option{{
+				FutureSetting: "new nested field",
+				FutureValues:  []*string{nil},
+			}},
+			Headers:    map[string]string{"X-Custom": "keep this map entry"},
+			FutureFlag: true,
+		}},
+	}
+	r := &schema.Resource{
+		Schema: map[string]*schema.Schema{
+			"settings": {
+				Type:     schema.TypeList,
+				Computed: true,
+				Elem: &schema.Resource{Schema: map[string]*schema.Schema{
+					"options": {
+						Type:     schema.TypeSet,
+						Required: true,
+						Elem: &schema.Resource{Schema: map[string]*schema.Schema{
+							"enabled": {Type: schema.TypeBool, Required: true},
+						}},
+					},
+					"headers": {Type: schema.TypeMap, Required: true, Elem: &schema.Schema{Type: schema.TypeString}},
+				}},
+			},
+		},
+	}
+	d := r.Data(&terraform.InstanceState{ID: "resource-1"})
+
+	require.NoError(t, ResourceRead(context.Background(), d, &remote))
+	got := d.Get("settings").([]interface{})[0].(map[string]interface{})
+	require.NotContains(t, got, "future_flag")
+	require.Equal(t, map[string]interface{}{"X-Custom": "keep this map entry"}, got["headers"])
+	require.Equal(t, []interface{}{map[string]interface{}{"enabled": false}}, got["options"].(*schema.Set).List())
+}
+
+func TestResourceReadStillRejectsInvalidManagedField(t *testing.T) {
+	resourceSchema := map[string]*schema.Schema{
+		"download_limit": {Type: schema.TypeInt, Computed: true},
+	}
+	remote := struct {
+		DownloadLimit string `json:"downloadLimit"`
+	}{DownloadLimit: "unlimited"}
+
+	d := getReferenceData(resourceSchema, nil)
+	require.ErrorContains(t, ResourceRead(context.Background(), d, &remote), "invalid syntax")
+}
+
+func TestResourceReadPreservesSIPCredentialMappings(t *testing.T) {
+	d := getReferenceData(resourceSIPServer().Schema, nil)
+	remote := tests.NewSipServerTestResponse(tests.TESTINTERVAL__60, 5060)
+	remote.AuthUser = getPointer("auth-user")
+	remote.SipRegistrar = getPointer("sip.example.com")
+
+	require.NoError(t, ResourceRead(context.Background(), d, remote))
+	block := d.Get("target_sip_credentials").(*schema.Set).List()[0].(map[string]interface{})
+	require.Equal(t, "auth-user", block["auth_user"])
+	require.Equal(t, "sip.example.com", block["sip_registrar"])
+	require.Equal(t, 5060, block["port"])
+}
+
 func TestResourceReadIgnoresResponseTagsWithoutSchemaField(t *testing.T) {
 	type tagResponse struct {
 		Id string `json:"id,omitempty"`
