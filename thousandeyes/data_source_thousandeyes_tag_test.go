@@ -171,7 +171,7 @@ func TestAccThousandEyesTagDataSource(t *testing.T) {
 		byIDName     = "data.thousandeyes_tag.by_id"
 		byFieldsName = "data.thousandeyes_tag.by_fields"
 	)
-	key := fmt.Sprintf("Terraform Provider Acceptance Tag Data Source %d", time.Now().UnixNano())
+	key := fmt.Sprintf("TF-CP5808-%d", time.Now().UnixNano())
 	value := "lookup"
 	config := `
 resource "thousandeyes_tag" "fixture" {

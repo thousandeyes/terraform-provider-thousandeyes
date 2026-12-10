@@ -36,6 +36,7 @@ data "thousandeyes_tag" "by_id" {
 
 - Set `tag_id` to look up a tag by ID. When set, it takes precedence over the attribute fields.
 - Otherwise, set `object_type`, `key`, and `value` together. All three are matched exactly and case-sensitively.
+- Tags without a value can be looked up by `tag_id` only; tuple lookups require a non-empty `value`.
 - The lookup is scoped to the provider's configured account group. If no tag matches, the data source returns an error. If multiple tags match, it returns the first tag from the API response.
 - The matched tag ID is available as both `tag_id` and the standard data source `id`.
 
