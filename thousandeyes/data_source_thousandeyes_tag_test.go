@@ -186,6 +186,7 @@ data "thousandeyes_tag" "by_id" {
 }
 
 data "thousandeyes_tag" "by_fields" {
+  depends_on  = [thousandeyes_tag.fixture]
   object_type = "test"
   key         = "` + key + `"
   value       = "` + value + `"
