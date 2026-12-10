@@ -1,22 +1,22 @@
 ---
-page_title: "thousandeyes_test Data Source - terraform-provider-thousandeyes"
+page_title: "thousandeyes_cea_test Data Source - terraform-provider-thousandeyes"
 subcategory: ""
 description: |-
 ---
 
-# thousandeyes_test (Data Source)
+# thousandeyes_cea_test (Data Source)
 
 Looks up a configured synthetic test using Cloud and Enterprise Agents by exact test name. When configured, account_group_id (or TE_AID) scopes the lookup. Saved events are excluded. A missing test returns an error; if multiple tests match, the first match is returned.
 
 ## Example Usage
 
 ```terraform
-data "thousandeyes_test" "api" {
+data "thousandeyes_cea_test" "api" {
   test_name = "Production API availability"
 }
 
 output "test_id" {
-  value = data.thousandeyes_test.api.test_id
+  value = data.thousandeyes_cea_test.api.test_id
 }
 ```
 

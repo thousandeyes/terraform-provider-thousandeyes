@@ -9,9 +9,9 @@ import (
 	"github.com/thousandeyes/thousandeyes-sdk-go/v3/tests"
 )
 
-func dataSourceThousandeyesTest() *schema.Resource {
+func dataSourceThousandeyesCeaTest() *schema.Resource {
 	return &schema.Resource{
-		Read: dataSourceThousandeyesTestRead,
+		Read: dataSourceThousandeyesCeaTestRead,
 		Schema: map[string]*schema.Schema{
 			"test_id": {
 				Type:        schema.TypeString,
@@ -53,7 +53,7 @@ func dataSourceThousandeyesTest() *schema.Resource {
 	}
 }
 
-func dataSourceThousandeyesTestRead(d *schema.ResourceData, meta interface{}) error {
+func dataSourceThousandeyesCeaTestRead(d *schema.ResourceData, meta interface{}) error {
 	apiClient := meta.(*client.APIClient)
 	api := (*tests.TestsAPIService)(&apiClient.Common)
 

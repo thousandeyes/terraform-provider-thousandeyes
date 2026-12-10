@@ -93,7 +93,7 @@ func Provider() *schema.Provider {
 			"thousandeyes_permission":              dataSourceThousandeyesPermission(),
 			"thousandeyes_dashboard_filter":        dataSourceThousandeyesDashboardFilter(),
 			"thousandeyes_endpoint_agent":          dataSourceThousandeyesEndpointAgent(),
-			"thousandeyes_test":                    dataSourceThousandeyesTest(),
+			"thousandeyes_cea_test":                dataSourceThousandeyesCeaTest(),
 			"thousandeyes_endpoint_scheduled_test": dataSourceThousandeyesEndpointScheduledTest(),
 			"thousandeyes_endpoint_dynamic_test":   dataSourceThousandeyesEndpointDynamicTest(),
 		},

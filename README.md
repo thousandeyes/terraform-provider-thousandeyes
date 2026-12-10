@@ -62,12 +62,12 @@ resource "thousandeyes_http_server" "example_http_server_test" {
 Example of looking up a configured synthetic test:
 
 ```hcl
-data "thousandeyes_test" "api" {
+data "thousandeyes_cea_test" "api" {
   test_name = "Production API availability"
 }
 
 output "test_id" {
-  value = data.thousandeyes_test.api.test_id
+  value = data.thousandeyes_cea_test.api.test_id
 }
 ```
 

@@ -197,7 +197,7 @@ func (f endpointAgentRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, 
 	return f(r)
 }
 
-func TestDataSourceThousandeyesTestRead_LookupByExactNameExcludesSavedEvents(t *testing.T) {
+func TestDataSourceThousandeyesCeaTestRead_LookupByExactNameExcludesSavedEvents(t *testing.T) {
 	const (
 		testName = "Production API"
 		testID   = "test-123"
@@ -217,11 +217,11 @@ func TestDataSourceThousandeyesTestRead_LookupByExactNameExcludesSavedEvents(t *
 			]
 		}`), nil
 	})
-	d := schema.TestResourceDataRaw(t, dataSourceThousandeyesTest().Schema, map[string]interface{}{
+	d := schema.TestResourceDataRaw(t, dataSourceThousandeyesCeaTest().Schema, map[string]interface{}{
 		"test_name": testName,
 	})
 
-	if err := dataSourceThousandeyesTestRead(d, newEndpointAgentTestClient(transport, aid)); err != nil {
+	if err := dataSourceThousandeyesCeaTestRead(d, newEndpointAgentTestClient(transport, aid)); err != nil {
 		t.Fatalf("expected exact-name lookup to succeed, got %v", err)
 	}
 	if d.Id() != testID {
@@ -250,21 +250,21 @@ func TestDataSourceThousandeyesTestRead_LookupByExactNameExcludesSavedEvents(t *
 	}
 }
 
-func TestDataSourceThousandeyesTestRead_NotFound(t *testing.T) {
+func TestDataSourceThousandeyesCeaTestRead_NotFound(t *testing.T) {
 	transport := endpointAgentRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 		return endpointAgentJSONResponse(http.StatusOK, `{"tests":[{"testId":"other","testName":"Other test"}]}`), nil
 	})
-	d := schema.TestResourceDataRaw(t, dataSourceThousandeyesTest().Schema, map[string]interface{}{
+	d := schema.TestResourceDataRaw(t, dataSourceThousandeyesCeaTest().Schema, map[string]interface{}{
 		"test_name": "Missing test",
 	})
 
-	err := dataSourceThousandeyesTestRead(d, newEndpointAgentTestClient(transport, ""))
+	err := dataSourceThousandeyesCeaTestRead(d, newEndpointAgentTestClient(transport, ""))
 	if err == nil || !strings.Contains(err.Error(), `exact name "Missing test"`) {
 		t.Fatalf("expected a descriptive not-found error, got %v", err)
 	}
 }
 
-func TestDataSourceThousandeyesTestRead_UsesFirstExactNameMatch(t *testing.T) {
+func TestDataSourceThousandeyesCeaTestRead_UsesFirstExactNameMatch(t *testing.T) {
 	transport := endpointAgentRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 		return endpointAgentJSONResponse(http.StatusOK, `{
 			"tests": [
@@ -273,11 +273,11 @@ func TestDataSourceThousandeyesTestRead_UsesFirstExactNameMatch(t *testing.T) {
 			]
 		}`), nil
 	})
-	d := schema.TestResourceDataRaw(t, dataSourceThousandeyesTest().Schema, map[string]interface{}{
+	d := schema.TestResourceDataRaw(t, dataSourceThousandeyesCeaTest().Schema, map[string]interface{}{
 		"test_name": "Duplicate",
 	})
 
-	if err := dataSourceThousandeyesTestRead(d, newEndpointAgentTestClient(transport, "")); err != nil {
+	if err := dataSourceThousandeyesCeaTestRead(d, newEndpointAgentTestClient(transport, "")); err != nil {
 		t.Fatalf("expected first exact-name match to succeed, got %v", err)
 	}
 	if got := d.Get("test_id").(string); got != "test-1" {
@@ -285,20 +285,20 @@ func TestDataSourceThousandeyesTestRead_UsesFirstExactNameMatch(t *testing.T) {
 	}
 }
 
-func TestDataSourceThousandeyesTestRead_PropagatesAPIError(t *testing.T) {
+func TestDataSourceThousandeyesCeaTestRead_PropagatesAPIError(t *testing.T) {
 	transport := endpointAgentRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 		return endpointAgentJSONResponse(http.StatusInternalServerError, `{"error":"temporary failure"}`), nil
 	})
-	d := schema.TestResourceDataRaw(t, dataSourceThousandeyesTest().Schema, map[string]interface{}{
+	d := schema.TestResourceDataRaw(t, dataSourceThousandeyesCeaTest().Schema, map[string]interface{}{
 		"test_name": "Production API",
 	})
 
-	if err := dataSourceThousandeyesTestRead(d, newEndpointAgentTestClient(transport, "")); err == nil {
+	if err := dataSourceThousandeyesCeaTestRead(d, newEndpointAgentTestClient(transport, "")); err == nil {
 		t.Fatal("expected API error to be returned")
 	}
 }
 
-func TestDataSourceThousandeyesTestRead_RejectsInvalidSelector(t *testing.T) {
+func TestDataSourceThousandeyesCeaTestRead_RejectsInvalidSelector(t *testing.T) {
 	tests := []struct {
 		name   string
 		config map[string]interface{}
@@ -310,8 +310,8 @@ func TestDataSourceThousandeyesTestRead_RejectsInvalidSelector(t *testing.T) {
 			transport := endpointAgentRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 				return nil, fmt.Errorf("unexpected API request for invalid selector")
 			})
-			d := schema.TestResourceDataRaw(t, dataSourceThousandeyesTest().Schema, tt.config)
-			err := dataSourceThousandeyesTestRead(d, newEndpointAgentTestClient(transport, ""))
+			d := schema.TestResourceDataRaw(t, dataSourceThousandeyesCeaTest().Schema, tt.config)
+			err := dataSourceThousandeyesCeaTestRead(d, newEndpointAgentTestClient(transport, ""))
 			if err == nil || !strings.Contains(err.Error(), "test_name must be set") {
 				t.Fatalf("expected missing-name validation error, got %v", err)
 			}
@@ -319,7 +319,7 @@ func TestDataSourceThousandeyesTestRead_RejectsInvalidSelector(t *testing.T) {
 	}
 }
 
-func TestAccThousandEyesTestDataSource(t *testing.T) {
+func TestAccThousandeyesCeaTestDataSource(t *testing.T) {
 	if os.Getenv("TF_ACC") == "" {
 		t.Skip("Acceptance tests skipped unless env 'TF_ACC' set")
 	}
@@ -329,7 +329,7 @@ func TestAccThousandEyesTestDataSource(t *testing.T) {
 	config := fmt.Sprintf(`
 provider "thousandeyes" {}
 
-data "thousandeyes_test" "selected" {
+data "thousandeyes_cea_test" "selected" {
   test_name = %q
 }
 `, testName)
@@ -340,8 +340,8 @@ data "thousandeyes_test" "selected" {
 		Steps: []resource.TestStep{{
 			Config: config,
 			Check: resource.ComposeTestCheckFunc(
-				resource.TestCheckResourceAttr("data.thousandeyes_test.selected", "test_name", testName),
-				resource.TestCheckResourceAttrSet("data.thousandeyes_test.selected", "test_id"),
+				resource.TestCheckResourceAttr("data.thousandeyes_cea_test.selected", "test_name", testName),
+				resource.TestCheckResourceAttrSet("data.thousandeyes_cea_test.selected", "test_id"),
 			),
 		}},
 	})
