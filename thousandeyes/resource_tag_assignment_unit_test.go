@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v3/tags"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/tags"
 )
 
 func TestDiffTagAssignments(t *testing.T) {

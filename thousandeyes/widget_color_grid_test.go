@@ -6,7 +6,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v3/dashboards"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/dashboards"
 )
 
 func TestBuildColorGridWidget(t *testing.T) {

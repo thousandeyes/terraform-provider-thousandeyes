@@ -5,7 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v3/dashboards"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/dashboards"
 )
 
 func TestBuildTestTableWidget(t *testing.T) {

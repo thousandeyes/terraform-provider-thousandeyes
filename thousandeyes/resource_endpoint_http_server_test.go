@@ -13,7 +13,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/resource"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v3/endpointtests"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/endpointtests"
 )
 
 func TestEndpointHTTPServerLifecycle(t *testing.T) {
@@ -61,6 +61,11 @@ func TestEndpointHTTPServerLifecycle(t *testing.T) {
 						}
 					}
 					if r.Method == "PATCH" {
+						for _, key := range []string{"agentSelectorType", "agents", "tagIds", "maxMachines"} {
+							if _, ok := body[key]; ok {
+								t.Errorf("create-only field %q in update", key)
+							}
+						}
 						if body["isEnabled"] != false {
 							t.Error("lost false value")
 						}

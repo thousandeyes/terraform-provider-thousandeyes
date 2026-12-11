@@ -7,8 +7,8 @@ import (
 	"github.com/thousandeyes/terraform-provider-thousandeyes/thousandeyes/schemas"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v3/administrative"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v3/client"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/administrative"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/client"
 )
 
 func resourceAccountGroup() *schema.Resource {

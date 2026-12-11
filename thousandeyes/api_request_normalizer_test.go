@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/hashicorp/go-cty/cty"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v3/tests"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/tests"
 )
 
 func TestNormalizeAPIResponseRequests(t *testing.T) {

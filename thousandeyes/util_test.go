@@ -18,10 +18,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
 	"github.com/stretchr/testify/require"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v3/administrative"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v3/alerts"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v3/tags"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v3/tests"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/administrative"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/alerts"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/tags"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/tests"
 )
 
 func getReferenceData(schemaData map[string]*schema.Schema, attrs map[string]string) *schema.ResourceData {

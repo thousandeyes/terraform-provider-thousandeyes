@@ -10,7 +10,7 @@ import (
 	"github.com/hashicorp/go-cty/cty"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v3/endpointtests"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/endpointtests"
 )
 
 func TestEndpointAgentToServerDynamicLifecycle(t *testing.T) {
@@ -58,11 +58,13 @@ func TestEndpointAgentToServerDynamicLifecycle(t *testing.T) {
 						}
 					}
 					if r.Method == "PATCH" {
+						for _, key := range []string{"agentSelectorType", "agents", "tagIds", "maxMachines"} {
+							if _, ok := body[key]; ok {
+								t.Errorf("create-only field %q in update", key)
+							}
+						}
 						if body["isEnabled"] != false {
 							t.Error("lost false value")
-						}
-						if _, ok := body["agentSelectorType"]; ok {
-							t.Error("create-only field in update")
 						}
 					}
 				}

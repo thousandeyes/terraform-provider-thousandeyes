@@ -3,7 +3,7 @@ package thousandeyes
 import (
 	"testing"
 
-	"github.com/thousandeyes/thousandeyes-sdk-go/v3/connectors"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/connectors"
 )
 
 func TestFlattenWebhookOperationHeadersUsesPriorValue(t *testing.T) {

@@ -6,8 +6,8 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/thousandeyes/terraform-provider-thousandeyes/thousandeyes/schemas"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v3/client"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v3/endpointtests"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/client"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/endpointtests"
 )
 
 func resourceEndpointAgentToServerDynamic() *schema.Resource {
@@ -34,7 +34,13 @@ func buildEndpointAgentToServerDynamicCreate(d *schema.ResourceData) *endpointte
 }
 
 func buildEndpointAgentToServerDynamicUpdate(d *schema.ResourceData) *endpointtests.EndpointDynamicTestUpdate {
-	return ResourceBuildStruct(d, &endpointtests.EndpointDynamicTestUpdate{})
+	req := ResourceBuildStruct(d, &endpointtests.EndpointDynamicTestUpdate{})
+	// These selector attributes require replacement in the current schema.
+	req.AgentSelectorType = nil
+	req.Agents = nil
+	req.TagIds = nil
+	req.MaxMachines.Unset()
+	return req
 }
 
 func endpointAgentToServerDynamicAPI(m interface{}) *endpointtests.AgentToServerEndpointDynamicTestsAPIService {
