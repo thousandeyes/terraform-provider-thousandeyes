@@ -4,8 +4,8 @@ import (
 	"fmt"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v3/client"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v3/endpointtests"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/client"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/endpointtests"
 )
 
 func endpointTestLookupSchema() map[string]*schema.Schema {
@@ -50,10 +50,16 @@ func dataSourceThousandeyesEndpointScheduledTestRead(d *schema.ResourceData, met
 		return fmt.Errorf("received an empty response while looking up scheduled Endpoint test")
 	}
 
-	var found *endpointtests.EndpointTest
+	var found interface {
+		GetTestName() string
+		GetTestId() string
+	}
 	for i := range resp.GetTests() {
-		test := &resp.GetTests()[i]
-		if test.GetTestName() != testName {
+		test, ok := resp.GetTests()[i].GetActualInstance().(interface {
+			GetTestName() string
+			GetTestId() string
+		})
+		if !ok || test.GetTestName() != testName {
 			continue
 		}
 		found = test

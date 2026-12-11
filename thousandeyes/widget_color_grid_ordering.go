@@ -3,7 +3,7 @@ package thousandeyes
 import (
 	"strings"
 
-	"github.com/thousandeyes/thousandeyes-sdk-go/v3/dashboards"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/dashboards"
 )
 
 // Color Grid still uses legacy ordering enums on the wire, while Terraform

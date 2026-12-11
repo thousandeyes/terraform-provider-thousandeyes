@@ -13,7 +13,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/resource"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v3/endpointtests"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/endpointtests"
 )
 
 const endpointAgentToServerPath = "/v7/endpoint/tests/scheduled-tests/agent-to-server"

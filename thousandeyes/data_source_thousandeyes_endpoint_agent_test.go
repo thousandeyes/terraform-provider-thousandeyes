@@ -11,7 +11,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/resource"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v3/client"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/client"
 )
 
 func TestDataSourceEndpointAgentRead_Success(t *testing.T) {
@@ -476,5 +476,18 @@ func TestDataSourceEndpointTestLookups(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+func TestDataSourceEndpointScheduledTestRead_HTTPServer(t *testing.T) {
+	transport := endpointAgentRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return endpointAgentJSONResponse(http.StatusOK, `{"tests":[{"testId":"http-test-1","testName":"HTTP endpoint","type":"http-server"}]}`), nil
+	})
+	d := schema.TestResourceDataRaw(t, dataSourceThousandeyesEndpointScheduledTest().Schema, map[string]interface{}{"test_name": "HTTP endpoint"})
+	if err := dataSourceThousandeyesEndpointScheduledTestRead(d, newEndpointAgentTestClient(transport, "")); err != nil {
+		t.Fatal(err)
+	}
+	if d.Id() != "http-test-1" || d.Get("test_id").(string) != "http-test-1" {
+		t.Fatalf("unexpected test ID: %q, test_id: %q", d.Id(), d.Get("test_id"))
 	}
 }
