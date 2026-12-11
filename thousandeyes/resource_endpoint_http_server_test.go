@@ -61,10 +61,8 @@ func TestEndpointHTTPServerLifecycle(t *testing.T) {
 						}
 					}
 					if r.Method == "PATCH" {
-						for _, key := range []string{"agentSelectorType", "agents", "tagIds", "maxMachines"} {
-							if _, ok := body[key]; ok {
-								t.Errorf("create-only field %q in update", key)
-							}
+						if body["agentSelectorType"] != mode || body["maxMachines"] != float64(25) {
+							t.Errorf("unexpected selector update: %#v", body)
 						}
 						if body["isEnabled"] != false {
 							t.Error("lost false value")
@@ -126,12 +124,12 @@ func TestEndpointHTTPServerErrors(t *testing.T) {
 }
 func TestEndpointHTTPServerSchemaAndSelector(t *testing.T) {
 	r := resourceEndpointHTTPServer()
-	for _, k := range []string{"agents", "tag_ids", "max_machines", "password", "auth_type"} {
+	for _, k := range []string{"password", "auth_type"} {
 		if !r.Schema[k].ForceNew {
 			t.Errorf("%s must replace", k)
 		}
 	}
-	for _, k := range []string{"test_name", "url", "interval", "is_enabled", "protocol", "tcp_probe_mode"} {
+	for _, k := range []string{"agent_selector_type", "agents", "tag_ids", "max_machines", "test_name", "url", "interval", "is_enabled", "protocol", "tcp_probe_mode"} {
 		if r.Schema[k].ForceNew {
 			t.Errorf("%s must update", k)
 		}
@@ -261,7 +259,7 @@ func TestEndpointHTTPServerPlanValidation(t *testing.T) {
 		value   interface{}
 		replace bool
 	}{
-		{"test_name", "renamed", false}, {"url", "https://other.example.com", false}, {"max_machines", 10, true}, {"password", "secret", true},
+		{"test_name", "renamed", false}, {"url", "https://other.example.com", false}, {"max_machines", 10, false}, {"password", "secret", true},
 	} {
 		cfg := map[string]interface{}{}
 		for k, v := range base {

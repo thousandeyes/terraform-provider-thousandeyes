@@ -6,7 +6,7 @@ description: |-
 
 # thousandeyes_endpoint_http_server (Resource)
 
-Manages a scheduled Endpoint HTTP Server test. Agent selectors and other create-only settings require replacement when changed.
+Manages a scheduled Endpoint HTTP Server test. Certain settings require replacement when changed.
 
 ## Example Usage
 

@@ -22,7 +22,7 @@ resource "thousandeyes_endpoint_agent_to_server" "example" {
 }
 ```
 
-Choose one selector mode. `specific-agents` requires `agents`; `agent-tags` requires `tag_ids`; `all-agents` sends neither list. `max_machines` is optional and defaults to 25 in the API. The selector and other create-only properties require replacement when changed.
+Choose one selector mode. `specific-agents` requires `agents`; `agent-tags` requires `tag_ids`; `all-agents` sends neither list. `max_machines` is optional and defaults to 25 in the API. Selector settings can be updated in place; other create-only properties require replacement when changed.
 
 ## Related guides
 

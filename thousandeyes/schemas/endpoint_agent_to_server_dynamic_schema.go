@@ -25,7 +25,6 @@ func EndpointAgentToServerDynamicSchema() map[string]*schema.Schema {
 			Type:         schema.TypeString,
 			Description:  "Agent selector type.",
 			Optional:     true,
-			ForceNew:     true,
 			Default:      "all-agents",
 			ValidateFunc: validation.StringInSlice([]string{"all-agents", "specific-agents", "agent-tags"}, false),
 		},
@@ -33,7 +32,6 @@ func EndpointAgentToServerDynamicSchema() map[string]*schema.Schema {
 			Type:        schema.TypeSet,
 			Description: "Endpoint Agent IDs. Required only for specific-agents selection.",
 			Optional:    true,
-			ForceNew:    true,
 			Elem: &schema.Schema{
 				Type:         schema.TypeString,
 				ValidateFunc: validation.StringIsNotEmpty,
@@ -78,7 +76,6 @@ func EndpointAgentToServerDynamicSchema() map[string]*schema.Schema {
 			Type:         schema.TypeInt,
 			Description:  "Maximum number of agents that can execute the test. Defaults to 25.",
 			Optional:     true,
-			ForceNew:     true,
 			Default:      25,
 			ValidateFunc: validation.IntBetween(1, 2147483647),
 		},
@@ -93,7 +90,6 @@ func EndpointAgentToServerDynamicSchema() map[string]*schema.Schema {
 			Type:        schema.TypeSet,
 			Description: "Dynamic Endpoint Agent tag IDs. Required only for agent-tags selection.",
 			Optional:    true,
-			ForceNew:    true,
 			Elem: &schema.Schema{
 				Type:         schema.TypeString,
 				ValidateFunc: validation.StringIsNotEmpty,

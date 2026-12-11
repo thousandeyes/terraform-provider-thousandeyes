@@ -86,3 +86,28 @@ func endpointTestSelectorValid(mode string, agents, tags int) bool {
 	}
 	return false
 }
+
+// endpointSelectorUpdate builds a complete selector when its mode or members change.
+// A mode transition must carry the new mode's IDs, even if those IDs are unchanged.
+func endpointSelectorUpdate(d *schema.ResourceData) (*endpointtests.EndpointTestPatchAgentSelectorType, []string, []string, *int32) {
+	var mode *endpointtests.EndpointTestPatchAgentSelectorType
+	var agents, tags []string
+	if d.HasChange("agent_selector_type") || d.HasChange("agents") || d.HasChange("tag_ids") {
+		value := endpointtests.EndpointTestPatchAgentSelectorType(d.Get("agent_selector_type").(string))
+		mode = &value
+		switch string(value) {
+		case "specific-agents":
+			agents = resourceDataStringSet(d.Get("agents").(*schema.Set))
+		case "agent-tags":
+			tags = resourceDataStringSet(d.Get("tag_ids").(*schema.Set))
+		}
+	}
+	var max *int32
+	if d.HasChange("max_machines") {
+		value := int32(d.Get("max_machines").(int))
+		if value > 0 {
+			max = &value
+		}
+	}
+	return mode, agents, tags, max
+}

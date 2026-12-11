@@ -165,7 +165,7 @@ func TestEndpointAgentToServerResourceSchemaSupportsOnlyCurrentSelectors(t *test
 		}
 	}
 
-	for _, key := range []string{"agent_selector_type", "agents", "tag_ids", "max_machines", "ip_version", "is_prioritized"} {
+	for _, key := range []string{"ip_version", "is_prioritized"} {
 		if !resource.Schema[key].ForceNew {
 			t.Errorf("create-only field %q must require replacement", key)
 		}

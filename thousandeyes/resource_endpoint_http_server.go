@@ -19,7 +19,7 @@ func resourceEndpointHTTPServer() *schema.Resource {
 		Importer: &schema.ResourceImporter{
 			StateContext: schema.ImportStatePassthroughContext,
 		},
-		Description:   "Manages a scheduled Endpoint HTTP Server test. Agent selectors and other create-only settings require replacement when changed.",
+		Description:   "Manages a scheduled Endpoint HTTP Server test. Certain settings require replacement when changed.",
 		CustomizeDiff: resourceEndpointHTTPServerCustomizeDiff,
 		Schema:        schemas.EndpointHTTPServerSchema(),
 	}
@@ -53,11 +53,14 @@ func buildEndpointHTTPServerCreate(d *schema.ResourceData) *endpointtests.Endpoi
 
 func buildEndpointHTTPServerUpdate(d *schema.ResourceData) *endpointtests.EndpointHttpTestUpdate {
 	req := ResourceBuildStruct(d, &endpointtests.EndpointHttpTestUpdate{})
-	// These selector attributes require replacement in the current schema.
-	req.AgentSelectorType = nil
-	req.Agents = nil
-	req.TagIds = nil
+	var maxMachines *int32
+	req.AgentSelectorType, req.Agents, req.TagIds, maxMachines = endpointSelectorUpdate(d)
 	req.MaxMachines.Unset()
+	if maxMachines != nil {
+		req.SetMaxMachines(*maxMachines)
+	} else if d.HasChange("max_machines") {
+		req.SetMaxMachinesNil()
+	}
 	if req.Url != nil {
 		url := schemas.NormalizeEndpointHTTPServerURL(*req.Url)
 		req.Url = &url
