@@ -418,17 +418,25 @@ func TestDataSourceEndpointTestLookups(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, lookup := range []struct {
-				name     string
-				response string
-				wantErr  string
-				wantID   string
-				testName string
+				name          string
+				response      string
+				wantErr       string
+				wantID        string
+				testName      string
+				scheduledOnly bool
 			}{
 				{
 					name:     "matches exact name and applies account group",
 					response: `{"tests":[{"testId":"endpoint-test-1","testName":"Production endpoint","type":"agent-to-server"}]}`,
 					wantID:   "endpoint-test-1",
 					testName: "Production endpoint",
+				},
+				{
+					name:          "matches scheduled HTTP test",
+					response:      `{"tests":[{"testId":"http-test-1","testName":"HTTP endpoint","type":"http-server"}]}`,
+					wantID:        "http-test-1",
+					testName:      "HTTP endpoint",
+					scheduledOnly: true,
 				},
 				{
 					name:     "uses first match when names are duplicated",
@@ -443,6 +451,9 @@ func TestDataSourceEndpointTestLookups(t *testing.T) {
 					testName: "Missing",
 				},
 			} {
+				if lookup.scheduledOnly && tc.name != "scheduled" {
+					continue
+				}
 				t.Run(lookup.name, func(t *testing.T) {
 					const aid = "456"
 					transport := endpointAgentRoundTripFunc(func(r *http.Request) (*http.Response, error) {
