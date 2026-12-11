@@ -418,25 +418,17 @@ func TestDataSourceEndpointTestLookups(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, lookup := range []struct {
-				name          string
-				response      string
-				wantErr       string
-				wantID        string
-				testName      string
-				scheduledOnly bool
+				name     string
+				response string
+				wantErr  string
+				wantID   string
+				testName string
 			}{
 				{
 					name:     "matches exact name and applies account group",
 					response: `{"tests":[{"testId":"endpoint-test-1","testName":"Production endpoint","type":"agent-to-server"}]}`,
 					wantID:   "endpoint-test-1",
 					testName: "Production endpoint",
-				},
-				{
-					name:          "matches scheduled HTTP test",
-					response:      `{"tests":[{"testId":"http-test-1","testName":"HTTP endpoint","type":"http-server"}]}`,
-					wantID:        "http-test-1",
-					testName:      "HTTP endpoint",
-					scheduledOnly: true,
 				},
 				{
 					name:     "uses first match when names are duplicated",
@@ -451,9 +443,6 @@ func TestDataSourceEndpointTestLookups(t *testing.T) {
 					testName: "Missing",
 				},
 			} {
-				if lookup.scheduledOnly && tc.name != "scheduled" {
-					continue
-				}
 				t.Run(lookup.name, func(t *testing.T) {
 					const aid = "456"
 					transport := endpointAgentRoundTripFunc(func(r *http.Request) (*http.Response, error) {
@@ -487,5 +476,18 @@ func TestDataSourceEndpointTestLookups(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+func TestDataSourceEndpointScheduledTestRead_HTTPServer(t *testing.T) {
+	transport := endpointAgentRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return endpointAgentJSONResponse(http.StatusOK, `{"tests":[{"testId":"http-test-1","testName":"HTTP endpoint","type":"http-server"}]}`), nil
+	})
+	d := schema.TestResourceDataRaw(t, dataSourceThousandeyesEndpointScheduledTest().Schema, map[string]interface{}{"test_name": "HTTP endpoint"})
+	if err := dataSourceThousandeyesEndpointScheduledTestRead(d, newEndpointAgentTestClient(transport, "")); err != nil {
+		t.Fatal(err)
+	}
+	if d.Id() != "http-test-1" || d.Get("test_id").(string) != "http-test-1" {
+		t.Fatalf("unexpected test ID: %q, test_id: %q", d.Id(), d.Get("test_id"))
 	}
 }
