@@ -58,8 +58,10 @@ func TestEndpointAgentToServerDynamicLifecycle(t *testing.T) {
 						}
 					}
 					if r.Method == "PATCH" {
-						if body["agentSelectorType"] != mode || body["maxMachines"] != float64(25) {
-							t.Errorf("unexpected selector update: %#v", body)
+						for _, key := range []string{"agentSelectorType", "agents", "tagIds", "maxMachines"} {
+							if _, ok := body[key]; ok {
+								t.Errorf("create-only field %q in update", key)
+							}
 						}
 						if body["isEnabled"] != false {
 							t.Error("lost false value")
@@ -120,12 +122,12 @@ func TestEndpointAgentToServerDynamicErrors(t *testing.T) {
 
 func TestEndpointAgentToServerDynamicSchemaAndSelector(t *testing.T) {
 	r := resourceEndpointAgentToServerDynamic()
-	for _, k := range []string{"ip_version", "is_prioritized"} {
+	for _, k := range []string{"agents", "tag_ids", "max_machines", "ip_version", "is_prioritized"} {
 		if !r.Schema[k].ForceNew {
 			t.Errorf("%s must replace", k)
 		}
 	}
-	for _, k := range []string{"agent_selector_type", "agents", "tag_ids", "max_machines", "test_name", "application", "interval", "is_enabled", "protocol", "tcp_probe_mode"} {
+	for _, k := range []string{"test_name", "application", "interval", "is_enabled", "protocol", "tcp_probe_mode"} {
 		if r.Schema[k].ForceNew {
 			t.Errorf("%s must update", k)
 		}
@@ -175,7 +177,7 @@ func TestEndpointAgentToServerDynamicPlanValidation(t *testing.T) {
 		value   interface{}
 		replace bool
 	}{
-		{"test_name", "renamed", false}, {"application", "zoom", false}, {"max_machines", 10, false}, {"is_prioritized", true, true},
+		{"test_name", "renamed", false}, {"application", "zoom", false}, {"max_machines", 10, true}, {"is_prioritized", true, true},
 	} {
 		cfg := map[string]interface{}{}
 		for k, v := range base {
@@ -259,7 +261,7 @@ func TestEndpointAgentToServerDynamicMinimumAndReplacement(t *testing.T) {
 		key     string
 		value   interface{}
 		replace bool
-	}{{"application", "zoom", false}, {"interval", 120, false}, {"is_enabled", false, false}, {"max_machines", 12, false}, {"is_prioritized", true, true}, {"ip_version", "V6_ONLY", true}} {
+	}{{"application", "zoom", false}, {"interval", 120, false}, {"is_enabled", false, false}, {"max_machines", 12, true}, {"is_prioritized", true, true}, {"ip_version", "V6_ONLY", true}} {
 		c := map[string]interface{}{"test_name": "minimal", "application": "webex"}
 		c[tc.key] = tc.value
 		diff, err := r.Diff(context.Background(), state, terraform.NewResourceConfigRaw(c), nil)

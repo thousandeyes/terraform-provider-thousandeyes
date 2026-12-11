@@ -19,7 +19,7 @@ func resourceEndpointAgentToServerDynamic() *schema.Resource {
 		Importer: &schema.ResourceImporter{
 			StateContext: schema.ImportStatePassthroughContext,
 		},
-		Description:   "Manages a dynamic Endpoint Agent-to-Server test. Certain settings require replacement when changed.",
+		Description:   "Manages a dynamic Endpoint Agent-to-Server test. Agent selectors and other create-only settings require replacement when changed.",
 		CustomizeDiff: resourceEndpointAgentToServerDynamicCustomizeDiff,
 		Schema:        schemas.EndpointAgentToServerDynamicSchema(),
 	}
@@ -35,14 +35,11 @@ func buildEndpointAgentToServerDynamicCreate(d *schema.ResourceData) *endpointte
 
 func buildEndpointAgentToServerDynamicUpdate(d *schema.ResourceData) *endpointtests.EndpointDynamicTestUpdate {
 	req := ResourceBuildStruct(d, &endpointtests.EndpointDynamicTestUpdate{})
-	var maxMachines *int32
-	req.AgentSelectorType, req.Agents, req.TagIds, maxMachines = endpointSelectorUpdate(d)
+	// These selector attributes require replacement in the current schema.
+	req.AgentSelectorType = nil
+	req.Agents = nil
+	req.TagIds = nil
 	req.MaxMachines.Unset()
-	if maxMachines != nil {
-		req.SetMaxMachines(*maxMachines)
-	} else if d.HasChange("max_machines") {
-		req.SetMaxMachinesNil()
-	}
 	return req
 }
 

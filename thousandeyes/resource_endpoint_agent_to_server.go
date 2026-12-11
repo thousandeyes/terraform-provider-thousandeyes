@@ -215,13 +215,6 @@ func resourceEndpointAgentToServerUpdate(d *schema.ResourceData, meta interface{
 		value := endpointtests.TestProbeMode(d.Get("tcp_probe_mode").(string))
 		update.TcpProbeMode = &value
 	}
-	var maxMachines *int32
-	update.AgentSelectorType, update.Agents, update.TagIds, maxMachines = endpointSelectorUpdate(d)
-	if maxMachines != nil {
-		update.SetMaxMachines(*maxMachines)
-	} else if d.HasChange("max_machines") {
-		update.SetMaxMachinesNil()
-	}
 	return applyEndpointAgentToServerUpdate(d, meta, update)
 }
 
@@ -242,7 +235,7 @@ func applyEndpointAgentToServerUpdate(d *schema.ResourceData, meta interface{}, 
 }
 
 func endpointAgentToServerUpdateHasFields(update endpointtests.EndpointNetworkTestUpdate) bool {
-	return update.AgentSelectorType != nil || update.MaxMachines.IsSet() || update.Interval != nil || update.TestName != nil || update.Protocol != nil || update.IsEnabled != nil || update.TcpProbeMode != nil || update.Port != nil || update.Server != nil
+	return update.Interval != nil || update.TestName != nil || update.Protocol != nil || update.IsEnabled != nil || update.TcpProbeMode != nil || update.Port != nil || update.Server != nil
 }
 
 func resourceEndpointAgentToServerDelete(d *schema.ResourceData, meta interface{}) error {
