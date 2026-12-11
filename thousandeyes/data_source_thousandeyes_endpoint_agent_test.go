@@ -319,7 +319,7 @@ func TestDataSourceThousandeyesCeaTestRead_RejectsInvalidSelector(t *testing.T) 
 	}
 }
 
-func TestAccThousandeyesCeaTestDataSource(t *testing.T) {
+func TestAccThousandeyesTestDataSource(t *testing.T) {
 	if os.Getenv("TF_ACC") == "" {
 		t.Skip("Acceptance tests skipped unless env 'TF_ACC' set")
 	}
@@ -329,7 +329,7 @@ func TestAccThousandeyesCeaTestDataSource(t *testing.T) {
 	config := fmt.Sprintf(`
 provider "thousandeyes" {}
 
-data "thousandeyes_cea_test" "selected" {
+data "thousandeyes_test" "selected" {
   test_name = %q
 }
 `, testName)
@@ -340,8 +340,8 @@ data "thousandeyes_cea_test" "selected" {
 		Steps: []resource.TestStep{{
 			Config: config,
 			Check: resource.ComposeTestCheckFunc(
-				resource.TestCheckResourceAttr("data.thousandeyes_cea_test.selected", "test_name", testName),
-				resource.TestCheckResourceAttrSet("data.thousandeyes_cea_test.selected", "test_id"),
+				resource.TestCheckResourceAttr("data.thousandeyes_test.selected", "test_name", testName),
+				resource.TestCheckResourceAttrSet("data.thousandeyes_test.selected", "test_id"),
 			),
 		}},
 	})

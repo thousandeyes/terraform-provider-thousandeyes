@@ -49,7 +49,7 @@ func dataSourceThousandeyesCeaTest() *schema.Resource {
 				Description: "The description of the test.",
 			},
 		},
-		Description: "Looks up a configured synthetic test using Cloud and Enterprise Agents by exact test name. When configured, account_group_id (or TE_AID) scopes the lookup. Saved events are excluded. A missing test returns an error; if multiple tests match, the first match is returned.",
+		Description: "Looks up a configured Network and App Synthetic test using Cloud and Enterprise Agents by exact test name. When configured, account_group_id (or TE_AID) scopes the lookup. Saved events are excluded. A missing test returns an error; if multiple tests match, the first match is returned.",
 	}
 }
 
