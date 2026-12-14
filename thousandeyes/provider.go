@@ -96,6 +96,7 @@ func Provider() *schema.Provider {
 			"thousandeyes_test":                    dataSourceThousandeyesCeaTest(),
 			"thousandeyes_endpoint_scheduled_test": dataSourceThousandeyesEndpointScheduledTest(),
 			"thousandeyes_endpoint_dynamic_test":   dataSourceThousandeyesEndpointDynamicTest(),
+			"thousandeyes_tag":                     dataSourceThousandEyesTag(),
 		},
 		ConfigureContextFunc: providerConfigureWithContext,
 	}
