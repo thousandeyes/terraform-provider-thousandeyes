@@ -93,6 +93,19 @@ func TestFindAccountGroupQuotaAssignmentScopesToOrganization(t *testing.T) {
 	if _, ok := findAccountGroupQuotaAssignment(quotas, "missing-org", aid); ok {
 		t.Fatal("expected no match for an unknown organization")
 	}
+
+	omitted := &usage.Quotas{
+		Quotas: []usage.Quota{
+			{
+				AccountGroupQuotas: []usage.AccountGroupQuota{
+					{Aid: &aid, Value: &valueA},
+				},
+			},
+		},
+	}
+	if _, ok := findAccountGroupQuotaAssignment(omitted, orgA, aid); ok {
+		t.Fatal("expected no match when GET /quotas omits organizationQuota/orgId")
+	}
 }
 
 func TestQuotaAPIErrorInsufficientPermissions(t *testing.T) {
@@ -280,6 +293,240 @@ func TestResourceAccountGroupQuotaImportRejectsInvalidID(t *testing.T) {
 	d := resourceAccountGroupQuota().Data(&terraform.InstanceState{ID: "org-a"})
 	if _, err := resourceAccountGroupQuotaImport(context.Background(), d, nil); err == nil {
 		t.Fatal("expected invalid import ID to fail")
+	}
+}
+
+func TestResourceAccountGroupQuotaReadMatchesOmittedOrganizationID(t *testing.T) {
+	server := omittedQuotaOrgServer(t, omittedQuotaWithoutOrgID, `{"aid":"ag-1","orgId":"org-a"}`, "")
+	defer server.Close()
+
+	d := accountGroupQuotaResourceData(t, "org-a", "ag-1", "12000")
+	if err := resourceAccountGroupQuotaRead(d, testQuotaAPIClient(server)); err != nil {
+		t.Fatalf("resourceAccountGroupQuotaRead() error = %v", err)
+	}
+	if got := d.Id(); got != "org-a/ag-1" {
+		t.Fatalf("id = %q, want org-a/ag-1", got)
+	}
+	if got := d.Get("value"); got != 12000 {
+		t.Fatalf("value = %v, want 12000", got)
+	}
+}
+
+func TestResourceAccountGroupQuotaReadMatchesOmittedOrganizationIDFromList(t *testing.T) {
+	server := omittedQuotaOrgServer(t, omittedQuotaWithoutOrganizationQuota, `{"aid":"ag-1"}`, `{"accountGroups":[{"aid":"ag-1","orgId":"org-a"}]}`)
+	defer server.Close()
+
+	d := accountGroupQuotaResourceData(t, "org-a", "ag-1", "12000")
+	if err := resourceAccountGroupQuotaRead(d, testQuotaAPIClient(server)); err != nil {
+		t.Fatalf("resourceAccountGroupQuotaRead() error = %v", err)
+	}
+	if got := d.Id(); got != "org-a/ag-1" {
+		t.Fatalf("id = %q, want org-a/ag-1", got)
+	}
+}
+
+func TestResourceAccountGroupQuotaReadPreservesStateWhenOrganizationCannotBeVerified(t *testing.T) {
+	server := omittedQuotaOrgServer(t, omittedQuotaWithoutOrgID, `{"aid":"ag-1"}`, `{"accountGroups":[{"aid":"ag-1"}]}`)
+	defer server.Close()
+
+	d := accountGroupQuotaResourceData(t, "org-a", "ag-1", "12000")
+	err := resourceAccountGroupQuotaRead(d, testQuotaAPIClient(server))
+	if err == nil || !strings.Contains(err.Error(), "cannot be matched because organization ownership could not be verified") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if d.Id() != "org-a/ag-1" {
+		t.Fatalf("id = %q, want preserved org-a/ag-1", d.Id())
+	}
+}
+
+func TestResourceAccountGroupQuotaImportOmittedOrganizationID(t *testing.T) {
+	server := omittedQuotaOrgServer(t, omittedQuotaWithoutOrgID, `{"aid":"ag-1","orgId":"org-a"}`, "")
+	defer server.Close()
+
+	d := resourceAccountGroupQuota().Data(&terraform.InstanceState{ID: "org-a/ag-1"})
+	imported, err := resourceAccountGroupQuotaImport(context.Background(), d, testQuotaAPIClient(server))
+	if err != nil {
+		t.Fatalf("resourceAccountGroupQuotaImport() error = %v", err)
+	}
+	if len(imported) != 1 {
+		t.Fatalf("imported %d resources, want 1", len(imported))
+	}
+	if imported[0].Get("value") != 12000 {
+		t.Fatalf("value = %v, want 12000", imported[0].Get("value"))
+	}
+}
+
+func TestResourceAccountGroupQuotaImportOmittedOrganizationIDFromList(t *testing.T) {
+	server := omittedQuotaOrgServer(t, omittedQuotaWithoutOrganizationQuota, `{"aid":"ag-1"}`, `{"accountGroups":[{"aid":"ag-1","orgId":"org-a"}]}`)
+	defer server.Close()
+
+	d := resourceAccountGroupQuota().Data(&terraform.InstanceState{ID: "org-a/ag-1"})
+	imported, err := resourceAccountGroupQuotaImport(context.Background(), d, testQuotaAPIClient(server))
+	if err != nil {
+		t.Fatalf("resourceAccountGroupQuotaImport() error = %v", err)
+	}
+	if len(imported) != 1 {
+		t.Fatalf("imported %d resources, want 1", len(imported))
+	}
+	if imported[0].Get("value") != 12000 {
+		t.Fatalf("value = %v, want 12000", imported[0].Get("value"))
+	}
+}
+
+func TestResourceAccountGroupQuotaImportErrorsWhenOrganizationCannotBeVerified(t *testing.T) {
+	server := omittedQuotaOrgServer(t, omittedQuotaWithoutOrganizationQuota, `{"aid":"ag-1"}`, `{"accountGroups":[{"aid":"ag-1"}]}`)
+	defer server.Close()
+
+	d := resourceAccountGroupQuota().Data(&terraform.InstanceState{ID: "org-a/ag-1"})
+	_, err := resourceAccountGroupQuotaImport(context.Background(), d, testQuotaAPIClient(server))
+	if err == nil || !strings.Contains(err.Error(), "cannot be matched because organization ownership could not be verified") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+const omittedQuotaWithoutOrgID = `{
+  "quotas": [
+    {
+      "organizationQuota": { "value": 1000000 },
+      "accountGroupQuotas": [
+        { "value": 12000, "aid": "ag-1" }
+      ]
+    }
+  ]
+}`
+
+const omittedQuotaWithoutOrganizationQuota = `{
+  "quotas": [
+    {
+      "accountGroupQuotas": [
+        { "value": 12000, "aid": "ag-1" }
+      ]
+    }
+  ]
+}`
+
+func omittedQuotaOrgServer(t *testing.T, quotasBody, accountGroupBody, accountGroupListBody string) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/quotas":
+			_, _ = w.Write([]byte(quotasBody))
+		case r.Method == http.MethodGet && r.URL.Path == "/account-groups/ag-1":
+			_, _ = w.Write([]byte(accountGroupBody))
+		case r.Method == http.MethodGet && r.URL.Path == "/account-groups":
+			if accountGroupListBody == "" {
+				t.Errorf("unexpected account group list request")
+				http.Error(w, "unexpected request", http.StatusNotFound)
+				return
+			}
+			_, _ = w.Write([]byte(accountGroupListBody))
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			http.Error(w, "unexpected request", http.StatusNotFound)
+		}
+	}))
+}
+
+func TestResourceAccountGroupQuotaReadPreservesStateOnAccountGroupForbidden(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/quotas":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{
+  "quotas": [
+    {
+      "organizationQuota": { "value": 1000 },
+      "accountGroupQuotas": [
+        { "value": 100, "aid": "ag-1" }
+      ]
+    }
+  ]
+}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/account-groups/ag-1":
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"title":"Forbidden","status":403}`))
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			http.Error(w, "unexpected request", http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	d := accountGroupQuotaResourceData(t, "org-a", "ag-1", "100")
+	err := resourceAccountGroupQuotaRead(d, testQuotaAPIClient(server))
+	if err == nil || !strings.Contains(err.Error(), "cannot be matched because organization ownership could not be verified") || !strings.Contains(err.Error(), "insufficient permissions") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if d.Id() != "org-a/ag-1" {
+		t.Fatalf("id = %q, want preserved org-a/ag-1", d.Id())
+	}
+}
+
+func TestResourceAccountGroupQuotaDeletePreservesStateOnForbidden(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"title":"Forbidden","status":403,"detail":"not found"}`))
+	}))
+	defer server.Close()
+
+	d := accountGroupQuotaResourceData(t, "org-a", "ag-1", "100")
+	err := resourceAccountGroupQuotaDelete(d, testQuotaAPIClient(server))
+	if err == nil || !strings.Contains(err.Error(), "insufficient permissions") || !strings.Contains(err.Error(), "Edit organization and account group quotas") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if d.Id() != "org-a/ag-1" {
+		t.Fatalf("id = %q, want preserved org-a/ag-1", d.Id())
+	}
+}
+
+func TestResourceAccountGroupQuotaDeleteClearsStateOnNotFound(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"title":"Not Found","status":404}`))
+	}))
+	defer server.Close()
+
+	d := accountGroupQuotaResourceData(t, "org-a", "ag-1", "100")
+	if err := resourceAccountGroupQuotaDelete(d, testQuotaAPIClient(server)); err != nil {
+		t.Fatalf("resourceAccountGroupQuotaDelete() error = %v", err)
+	}
+	if d.Id() != "" {
+		t.Fatalf("id = %q, want empty after 404", d.Id())
+	}
+}
+
+func TestChooseAccountGroupQuotaTestValues(t *testing.T) {
+	if _, _, _, ok := chooseAccountGroupQuotaTestValues(1, nil); ok {
+		t.Fatal("expected remaining 1 to be insufficient")
+	}
+
+	create, update, drift, ok := chooseAccountGroupQuotaTestValues(3, nil)
+	if !ok {
+		t.Fatal("expected remaining 3 to produce values")
+	}
+	if create != 1 || update != 2 || drift != 3 {
+		t.Fatalf("got create=%d update=%d drift=%d, want 1, 2, 3", create, update, drift)
+	}
+
+	create, update, drift, ok = chooseAccountGroupQuotaTestValues(12, nil)
+	if !ok {
+		t.Fatal("expected remaining 12 to produce small values")
+	}
+	if create != 1 || update != 2 || drift != 3 {
+		t.Fatalf("got create=%d update=%d drift=%d, want 1, 2, 3", create, update, drift)
+	}
+
+	min := int64(12000)
+	create, update, drift, ok = chooseAccountGroupQuotaTestValues(100000, &min)
+	if !ok {
+		t.Fatal("expected remaining 100000 with min 12000 to produce values")
+	}
+	if create != 12000 || update != 12001 || drift != 12002 {
+		t.Fatalf("got create=%d update=%d drift=%d, want 12000, 12001, 12002", create, update, drift)
 	}
 }
 

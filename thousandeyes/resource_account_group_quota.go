@@ -2,6 +2,7 @@ package thousandeyes
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"github.com/thousandeyes/terraform-provider-thousandeyes/thousandeyes/schemas"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/administrative"
 	"github.com/thousandeyes/thousandeyes-sdk-go/v4/client"
 	"github.com/thousandeyes/thousandeyes-sdk-go/v4/usage"
 )
@@ -24,7 +26,7 @@ func resourceAccountGroupQuota() *schema.Resource {
 		Importer: &schema.ResourceImporter{
 			StateContext: resourceAccountGroupQuotaImport,
 		},
-		Description: "Manages a quota assignment for one account group within an organization. The resource uses the ThousandEyes Quotas API to assign, read, update, and remove the quota. Assigning or removing a quota is scoped to the configured organization and account group; other account-group assignments are preserved.\n\nThe API token must have the `Edit organization and account group quotas` management permission. The `GET /quotas` operation used to refresh state also requires this permission. A token without the permission will receive an actionable insufficient-permissions error.",
+		Description: "Manages a quota assignment for one account group within an organization. The resource uses the ThousandEyes Quotas API to assign, read, update, and remove the quota. Assigning or removing a quota is scoped to the configured organization and account group; other account-group assignments are preserved.\n\nThe API token must have the `Edit organization and account group quotas` management permission. The `GET /quotas` operation used to refresh state also requires this permission. A token without the permission will receive an actionable insufficient-permissions error.\n\n`GET /quotas` may omit `organizationQuota` or `orgId`. In that case the provider verifies the account group's organization with the Account Groups API before matching the assignment. If ownership cannot be verified, refresh and import return an error and leave existing Terraform state unchanged.",
 	}
 	return &resource
 }
@@ -59,7 +61,10 @@ func resourceAccountGroupQuotaRead(d *schema.ResourceData, m interface{}) error 
 		return fmt.Errorf("unable to read ThousandEyes account group quota: API returned an empty quotas response")
 	}
 
-	assignment, ok := findAccountGroupQuotaAssignment(resp, orgID, accountGroupID)
+	assignment, ok, err := lookupAccountGroupQuotaAssignment(apiClient, resp, orgID, accountGroupID)
+	if err != nil {
+		return err
+	}
 	if !ok {
 		log.Printf("[INFO] ThousandEyes quota assignment for organization %s and account group %s not found; removing from state", orgID, accountGroupID)
 		d.SetId("")
@@ -101,15 +106,8 @@ func resourceAccountGroupQuotaDelete(d *schema.ResourceData, m interface{}) erro
 	}
 
 	log.Printf("[INFO] Removing ThousandEyes quota assignment for account group %s in organization %s", accountGroupID, orgID)
-	body := usage.OrganizationsQuotasUnassign{
-		Organizations: []usage.OrganizationQuotaUnassignment{{
-			OrgId:         &orgID,
-			AccountGroups: []string{accountGroupID},
-		}},
-	}
-	response, err := quotasAPI(apiClient).UnassignOrganizationsAccountGroupsQuotas().OrganizationsQuotasUnassign(body).Execute()
-	if err != nil && !IsNotFoundError(err) {
-		return quotaAPIError("remove", response, err)
+	if err := unassignAccountGroupQuota(apiClient, orgID, accountGroupID); err != nil {
+		return err
 	}
 	d.SetId("")
 	return nil
@@ -136,18 +134,39 @@ func resourceAccountGroupQuotaImport(_ context.Context, d *schema.ResourceData, 
 }
 
 func assignAccountGroupQuota(apiClient *client.APIClient, orgID, accountGroupID string, value int64) error {
-	body := usage.OrganizationsQuotasAssign{
-		Organizations: []usage.OrganizationQuotaAssignment{{
-			OrgId: &orgID,
-			AccountGroups: []usage.AccountGroupQuota{{
-				Aid:   &accountGroupID,
-				Value: &value,
-			}},
-		}},
+	accountGroup := usage.NewAccountGroupQuota()
+	accountGroup.SetAid(accountGroupID)
+	accountGroup.SetValue(value)
+
+	organization := usage.NewOrganizationQuotaAssignment()
+	if orgID != "" {
+		organization.SetOrgId(orgID)
 	}
-	_, httpResp, err := quotasAPI(apiClient).AssignOrganizationsAccountGroupsQuotas().OrganizationsQuotasAssign(body).Execute()
+	organization.SetAccountGroups([]usage.AccountGroupQuota{*accountGroup})
+
+	body := usage.NewOrganizationsQuotasAssign()
+	body.SetOrganizations([]usage.OrganizationQuotaAssignment{*organization})
+
+	_, httpResp, err := quotasAPI(apiClient).AssignOrganizationsAccountGroupsQuotas().OrganizationsQuotasAssign(*body).Execute()
 	if err != nil {
 		return quotaAPIError("assign", httpResp, err)
+	}
+	return nil
+}
+
+func unassignAccountGroupQuota(apiClient *client.APIClient, orgID, accountGroupID string) error {
+	body := usage.OrganizationsQuotasUnassign{
+		Organizations: []usage.OrganizationQuotaUnassignment{{
+			OrgId:         &orgID,
+			AccountGroups: []string{accountGroupID},
+		}},
+	}
+	response, err := quotasAPI(apiClient).UnassignOrganizationsAccountGroupsQuotas().OrganizationsQuotasUnassign(body).Execute()
+	if err != nil {
+		if quotaAssignmentAlreadyRemoved(response) {
+			return nil
+		}
+		return quotaAPIError("remove", response, err)
 	}
 	return nil
 }
@@ -156,35 +175,148 @@ func quotasAPI(apiClient *client.APIClient) *usage.QuotasAPIService {
 	return (*usage.QuotasAPIService)(&apiClient.Common)
 }
 
+func accountGroupsAPI(apiClient *client.APIClient) *administrative.AccountGroupsAPIService {
+	return (*administrative.AccountGroupsAPIService)(&apiClient.Common)
+}
+
+// lookupAccountGroupQuotaAssignment returns the assignment for orgID/accountGroupID.
+// GET /quotas may omit organizationQuota or orgId. In that case ownership is verified
+// through the Account Groups API before the assignment is treated as a match. If
+// ownership cannot be verified, an error is returned so Terraform state is left unchanged.
+func lookupAccountGroupQuotaAssignment(apiClient *client.APIClient, quotas *usage.Quotas, orgID, accountGroupID string) (usage.AccountGroupQuota, bool, error) {
+	assignment, orgVerified, found := matchAccountGroupQuotaAssignment(quotas, orgID, accountGroupID)
+	if !found {
+		return usage.AccountGroupQuota{}, false, nil
+	}
+	if orgVerified {
+		return assignment, true, nil
+	}
+
+	accountGroupOrgID, err := accountGroupOrganizationID(apiClient, accountGroupID)
+	if err != nil {
+		return usage.AccountGroupQuota{}, false, fmt.Errorf("quota assignment for organization %s and account group %s cannot be matched because organization ownership could not be verified: %w", orgID, accountGroupID, err)
+	}
+	if accountGroupOrgID != orgID {
+		return usage.AccountGroupQuota{}, false, nil
+	}
+	return assignment, true, nil
+}
+
 func findAccountGroupQuotaAssignment(quotas *usage.Quotas, orgID, accountGroupID string) (usage.AccountGroupQuota, bool) {
-	if quotas == nil {
+	assignment, orgVerified, found := matchAccountGroupQuotaAssignment(quotas, orgID, accountGroupID)
+	if !found || !orgVerified {
 		return usage.AccountGroupQuota{}, false
 	}
+	return assignment, true
+}
+
+func matchAccountGroupQuotaAssignment(quotas *usage.Quotas, orgID, accountGroupID string) (usage.AccountGroupQuota, bool, bool) {
+	if quotas == nil {
+		return usage.AccountGroupQuota{}, false, false
+	}
+
+	var unverified usage.AccountGroupQuota
+	haveUnverified := false
 	for _, quota := range quotas.GetQuotas() {
-		if !accountGroupQuotaOrganizationMatches(quota, orgID) {
-			continue
-		}
+		quotaOrgID, orgKnown := accountGroupQuotaOrganizationID(quota)
 		for _, assignment := range quota.GetAccountGroupQuotas() {
-			if assignment.GetAid() == accountGroupID {
-				return assignment, true
+			if assignment.GetAid() != accountGroupID {
+				continue
 			}
+			if orgKnown {
+				if quotaOrgID == orgID {
+					return assignment, true, true
+				}
+				continue
+			}
+			unverified = assignment
+			haveUnverified = true
 		}
 	}
-	return usage.AccountGroupQuota{}, false
+	if haveUnverified {
+		return unverified, false, true
+	}
+	return usage.AccountGroupQuota{}, false, false
+}
+
+func accountGroupQuotaOrganizationID(quota usage.Quota) (string, bool) {
+	organizationQuota, ok := quota.GetOrganizationQuotaOk()
+	if !ok || organizationQuota == nil || !organizationQuota.HasOrgId() {
+		return "", false
+	}
+	orgID := organizationQuota.GetOrgId()
+	if orgID == "" {
+		return "", false
+	}
+	return orgID, true
 }
 
 func accountGroupQuotaOrganizationMatches(quota usage.Quota, orgID string) bool {
-	// The quotas response nests account-group assignments under the corresponding
-	// organization quota. The SDK model does not expose an organization ID on
-	// AccountGroupQuota itself, so use the organization ID when present.
-	organizationQuota, ok := quota.GetOrganizationQuotaOk()
-	if !ok || organizationQuota == nil || !organizationQuota.HasOrgId() {
-		// Do not infer organization ownership when the API omits it. Returning
-		// false prevents a same-ID account group in another organization from being
-		// mistaken for this resource's assignment.
-		return false
+	quotaOrgID, ok := accountGroupQuotaOrganizationID(quota)
+	return ok && quotaOrgID == orgID
+}
+
+var errAccountGroupOrganizationOmitted = errors.New("account group response did not include an organization ID")
+
+func accountGroupOrganizationID(apiClient *client.APIClient, accountGroupID string) (string, error) {
+	orgID, err := accountGroupOrganizationIDFromGet(apiClient, accountGroupID)
+	if err == nil {
+		return orgID, nil
 	}
-	return organizationQuota.GetOrgId() == orgID
+	// GET /account-groups/{id} can omit orgId while GET /account-groups includes it.
+	// Do not treat an omitted orgId as a match; only fall back to the list in that case.
+	// HTTP 403 and other GET failures must not consult the list.
+	if !errors.Is(err, errAccountGroupOrganizationOmitted) {
+		return "", err
+	}
+	orgID, listErr := accountGroupOrganizationIDFromList(apiClient, accountGroupID)
+	if listErr != nil {
+		return "", fmt.Errorf("%w: %v", err, listErr)
+	}
+	if orgID != "" {
+		return orgID, nil
+	}
+	return "", err
+}
+
+func accountGroupOrganizationIDFromGet(apiClient *client.APIClient, accountGroupID string) (string, error) {
+	resp, httpResp, err := accountGroupsAPI(apiClient).GetAccountGroup(accountGroupID).Execute()
+	if err != nil {
+		if httpResp != nil && httpResp.StatusCode == http.StatusForbidden {
+			return "", fmt.Errorf("unable to verify organization ownership of account group %s: insufficient permissions: %w", accountGroupID, err)
+		}
+		return "", fmt.Errorf("unable to verify organization ownership of account group %s: %w", accountGroupID, err)
+	}
+	if resp == nil {
+		return "", fmt.Errorf("account group %s response was empty", accountGroupID)
+	}
+	if resp.HasOrgId() && resp.GetOrgId() != "" {
+		return resp.GetOrgId(), nil
+	}
+	return "", errAccountGroupOrganizationOmitted
+}
+
+func accountGroupOrganizationIDFromList(apiClient *client.APIClient, accountGroupID string) (string, error) {
+	resp, httpResp, err := accountGroupsAPI(apiClient).GetAccountGroups().Execute()
+	if err != nil {
+		if httpResp != nil && httpResp.StatusCode == http.StatusForbidden {
+			return "", fmt.Errorf("unable to verify organization ownership of account group %s from the account group list: insufficient permissions: %w", accountGroupID, err)
+		}
+		return "", fmt.Errorf("unable to verify organization ownership of account group %s from the account group list: %w", accountGroupID, err)
+	}
+	if resp == nil {
+		return "", nil
+	}
+	for _, group := range resp.GetAccountGroups() {
+		if group.GetAid() != accountGroupID {
+			continue
+		}
+		if group.HasOrgId() && group.GetOrgId() != "" {
+			return group.GetOrgId(), nil
+		}
+		return "", nil
+	}
+	return "", nil
 }
 
 func accountGroupQuotaIdentifiers(d *schema.ResourceData) (string, string, error) {
@@ -206,6 +338,13 @@ func parseAccountGroupQuotaID(id string) (string, string, error) {
 		return "", "", fmt.Errorf("invalid account group quota import ID %q; expected <organization_id>/<account_group_id>", id)
 	}
 	return parts[0], parts[1], nil
+}
+
+// quotaAssignmentAlreadyRemoved reports whether unassign failed because the assignment
+// is already gone. Only HTTP 404 is treated as already removed. A 403 whose body
+// contains "not found" is still a permissions failure and must not clear state.
+func quotaAssignmentAlreadyRemoved(response *http.Response) bool {
+	return response != nil && response.StatusCode == http.StatusNotFound
 }
 
 func quotaAPIError(action string, response *http.Response, err error) error {
