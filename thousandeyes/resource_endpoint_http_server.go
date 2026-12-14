@@ -6,8 +6,8 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/thousandeyes/terraform-provider-thousandeyes/thousandeyes/schemas"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v3/client"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v3/endpointtests"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/client"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/endpointtests"
 )
 
 func resourceEndpointHTTPServer() *schema.Resource {
@@ -53,6 +53,11 @@ func buildEndpointHTTPServerCreate(d *schema.ResourceData) *endpointtests.Endpoi
 
 func buildEndpointHTTPServerUpdate(d *schema.ResourceData) *endpointtests.EndpointHttpTestUpdate {
 	req := ResourceBuildStruct(d, &endpointtests.EndpointHttpTestUpdate{})
+	// These selector attributes require replacement in the current schema.
+	req.AgentSelectorType = nil
+	req.Agents = nil
+	req.TagIds = nil
+	req.MaxMachines.Unset()
 	if req.Url != nil {
 		url := schemas.NormalizeEndpointHTTPServerURL(*req.Url)
 		req.Url = &url

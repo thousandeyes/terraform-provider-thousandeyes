@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v3/dashboards"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/dashboards"
 )
 
 func TestBuildGroupedBarChartWidget(t *testing.T) {

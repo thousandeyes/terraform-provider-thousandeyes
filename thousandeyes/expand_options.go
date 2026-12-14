@@ -1,9 +1,9 @@
 package thousandeyes
 
 import (
-	"github.com/thousandeyes/thousandeyes-sdk-go/v3/administrative"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v3/tags"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v3/tests"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/administrative"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/tags"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/tests"
 )
 
 func knownExpandTestOptions() []tests.ExpandTestOptions {

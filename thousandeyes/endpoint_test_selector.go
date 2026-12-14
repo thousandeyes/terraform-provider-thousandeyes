@@ -6,7 +6,7 @@ import (
 
 	"github.com/hashicorp/go-cty/cty"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v3/endpointtests"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/endpointtests"
 )
 
 func validateEndpointTestSelector(ctx context.Context, d *schema.ResourceDiff, meta interface{}) error {

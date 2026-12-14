@@ -4,7 +4,7 @@ import (
 	"sort"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v3/dashboards"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/dashboards"
 )
 
 // buildGeoMapWidget builds a GeoMap widget from Terraform data

@@ -5,8 +5,8 @@ import (
 	"log"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v3/alerts"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v3/client"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/alerts"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/client"
 )
 
 func dataSourceThousandeyesAlertRule() *schema.Resource {
@@ -45,7 +45,7 @@ func dataSourceThousandeyesAlertRuleRead(d *schema.ResourceData, meta interface{
 		return err
 	}
 
-	var found *alerts.BaseRule
+	var found *alerts.RuleListItem
 
 	for _, alertRule := range resp.GetAlertRules() {
 		if alertRule.RuleName == searchName {
