@@ -243,6 +243,40 @@ func TestResourceAccountGroupQuotaDeleteUnassignsOnlySpecifiedAssignment(t *test
 	}
 }
 
+func TestResourceAccountGroupQuotaPreservesUnrelatedAssignment(t *testing.T) {
+	store := newQuotaAssignmentStore()
+	store.setOrganizationQuota("org-a", 10000)
+	store.setAccountGroup("ag-1", "org-a")
+	store.setAccountGroup("ag-2", "org-a")
+	store.assign("org-a", "ag-2", 200)
+
+	server := httptest.NewServer(store.handler(t))
+	defer server.Close()
+	apiClient := testQuotaAPIClient(server)
+
+	created := accountGroupQuotaResourceData(t, "org-a", "ag-1", "100")
+	if err := resourceAccountGroupQuotaCreate(created, apiClient); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	store.assertAssignment(t, "org-a", "ag-1", 100)
+	store.assertAssignment(t, "org-a", "ag-2", 200)
+
+	updated := accountGroupQuotaResourceData(t, "org-a", "ag-1", "150")
+	if err := resourceAccountGroupQuotaUpdate(updated, apiClient); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	store.assertAssignment(t, "org-a", "ag-1", 150)
+	store.assertAssignment(t, "org-a", "ag-2", 200)
+
+	if err := resourceAccountGroupQuotaDelete(updated, apiClient); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if _, ok := store.assignment("org-a", "ag-1"); ok {
+		t.Fatal("expected managed assignment ag-1 to be removed")
+	}
+	store.assertAssignment(t, "org-a", "ag-2", 200)
+}
+
 func TestResourceAccountGroupQuotaAssignInsufficientPermissions(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/problem+json")
@@ -297,7 +331,7 @@ func TestResourceAccountGroupQuotaImportRejectsInvalidID(t *testing.T) {
 }
 
 func TestResourceAccountGroupQuotaReadMatchesOmittedOrganizationID(t *testing.T) {
-	server := omittedQuotaOrgServer(t, omittedQuotaWithoutOrgID, `{"aid":"ag-1","orgId":"org-a"}`, "")
+	server := omittedQuotaOrgServer(t, omittedQuotaWithoutOrgID, "", `{"accountGroups":[{"aid":"ag-1","orgId":"org-a"}]}`)
 	defer server.Close()
 
 	d := accountGroupQuotaResourceData(t, "org-a", "ag-1", "12000")
@@ -313,7 +347,7 @@ func TestResourceAccountGroupQuotaReadMatchesOmittedOrganizationID(t *testing.T)
 }
 
 func TestResourceAccountGroupQuotaReadMatchesOmittedOrganizationIDFromList(t *testing.T) {
-	server := omittedQuotaOrgServer(t, omittedQuotaWithoutOrganizationQuota, `{"aid":"ag-1"}`, `{"accountGroups":[{"aid":"ag-1","orgId":"org-a"}]}`)
+	server := omittedQuotaOrgServer(t, omittedQuotaWithoutOrganizationQuota, "", `{"accountGroups":[{"aid":"ag-1","orgId":"org-a"}]}`)
 	defer server.Close()
 
 	d := accountGroupQuotaResourceData(t, "org-a", "ag-1", "12000")
@@ -340,7 +374,7 @@ func TestResourceAccountGroupQuotaReadPreservesStateWhenOrganizationCannotBeVeri
 }
 
 func TestResourceAccountGroupQuotaImportOmittedOrganizationID(t *testing.T) {
-	server := omittedQuotaOrgServer(t, omittedQuotaWithoutOrgID, `{"aid":"ag-1","orgId":"org-a"}`, "")
+	server := omittedQuotaOrgServer(t, omittedQuotaWithoutOrgID, "", `{"accountGroups":[{"aid":"ag-1","orgId":"org-a"}]}`)
 	defer server.Close()
 
 	d := resourceAccountGroupQuota().Data(&terraform.InstanceState{ID: "org-a/ag-1"})
@@ -357,7 +391,7 @@ func TestResourceAccountGroupQuotaImportOmittedOrganizationID(t *testing.T) {
 }
 
 func TestResourceAccountGroupQuotaImportOmittedOrganizationIDFromList(t *testing.T) {
-	server := omittedQuotaOrgServer(t, omittedQuotaWithoutOrganizationQuota, `{"aid":"ag-1"}`, `{"accountGroups":[{"aid":"ag-1","orgId":"org-a"}]}`)
+	server := omittedQuotaOrgServer(t, omittedQuotaWithoutOrganizationQuota, "", `{"accountGroups":[{"aid":"ag-1","orgId":"org-a"}]}`)
 	defer server.Close()
 
 	d := resourceAccountGroupQuota().Data(&terraform.InstanceState{ID: "org-a/ag-1"})
@@ -413,6 +447,11 @@ func omittedQuotaOrgServer(t *testing.T, quotasBody, accountGroupBody, accountGr
 		case r.Method == http.MethodGet && r.URL.Path == "/quotas":
 			_, _ = w.Write([]byte(quotasBody))
 		case r.Method == http.MethodGet && r.URL.Path == "/account-groups/ag-1":
+			if accountGroupBody == "" {
+				t.Errorf("unexpected account group detail request")
+				http.Error(w, "unexpected request", http.StatusNotFound)
+				return
+			}
 			_, _ = w.Write([]byte(accountGroupBody))
 		case r.Method == http.MethodGet && r.URL.Path == "/account-groups":
 			if accountGroupListBody == "" {
@@ -426,6 +465,52 @@ func omittedQuotaOrgServer(t *testing.T, quotasBody, accountGroupBody, accountGr
 			http.Error(w, "unexpected request", http.StatusNotFound)
 		}
 	}))
+}
+
+func TestResourceAccountGroupQuotaReadMatchesOmittedOrganizationIDFromDetail(t *testing.T) {
+	server := omittedQuotaOrgServer(t, omittedQuotaWithoutOrgID, `{"aid":"ag-1","orgId":"org-a"}`, `{"accountGroups":[{"aid":"ag-1"}]}`)
+	defer server.Close()
+
+	d := accountGroupQuotaResourceData(t, "org-a", "ag-1", "12000")
+	if err := resourceAccountGroupQuotaRead(d, testQuotaAPIClient(server)); err != nil {
+		t.Fatalf("resourceAccountGroupQuotaRead() error = %v", err)
+	}
+	if got := d.Id(); got != "org-a/ag-1" {
+		t.Fatalf("id = %q, want org-a/ag-1", got)
+	}
+}
+
+func TestResourceAccountGroupQuotaCreateDoesNotAssignWhenOwnershipCannotBeVerified(t *testing.T) {
+	assigned := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/account-groups":
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"title":"Forbidden","status":403}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/account-groups/ag-1":
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"title":"Forbidden","status":403}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/quotas/account-groups/assign":
+			assigned = true
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{}`))
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			http.Error(w, "unexpected request", http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	d := accountGroupQuotaResourceData(t, "org-a", "ag-1", "100")
+	err := resourceAccountGroupQuotaCreate(d, testQuotaAPIClient(server))
+	if err == nil || !strings.Contains(err.Error(), "cannot be assigned because organization ownership could not be verified") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if assigned {
+		t.Fatal("assign was called before ownership was verified")
+	}
 }
 
 func TestResourceAccountGroupQuotaReadPreservesStateOnAccountGroupForbidden(t *testing.T) {
@@ -443,6 +528,10 @@ func TestResourceAccountGroupQuotaReadPreservesStateOnAccountGroupForbidden(t *t
     }
   ]
 }`))
+		case r.Method == http.MethodGet && r.URL.Path == "/account-groups":
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"title":"Forbidden","status":403}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/account-groups/ag-1":
 			w.Header().Set("Content-Type", "application/problem+json")
 			w.WriteHeader(http.StatusForbidden)
@@ -499,35 +588,153 @@ func TestResourceAccountGroupQuotaDeleteClearsStateOnNotFound(t *testing.T) {
 	}
 }
 
-func TestChooseAccountGroupQuotaTestValues(t *testing.T) {
-	if _, _, _, ok := chooseAccountGroupQuotaTestValues(1, nil); ok {
-		t.Fatal("expected remaining 1 to be insufficient")
-	}
+type quotaAssignmentStore struct {
+	orgQuota      map[string]int64
+	assignments   map[string]map[string]int64
+	accountGroups map[string]string
+}
 
-	create, update, drift, ok := chooseAccountGroupQuotaTestValues(3, nil)
-	if !ok {
-		t.Fatal("expected remaining 3 to produce values")
+func newQuotaAssignmentStore() *quotaAssignmentStore {
+	return &quotaAssignmentStore{
+		orgQuota:      map[string]int64{},
+		assignments:   map[string]map[string]int64{},
+		accountGroups: map[string]string{},
 	}
-	if create != 1 || update != 2 || drift != 3 {
-		t.Fatalf("got create=%d update=%d drift=%d, want 1, 2, 3", create, update, drift)
-	}
+}
 
-	create, update, drift, ok = chooseAccountGroupQuotaTestValues(12, nil)
-	if !ok {
-		t.Fatal("expected remaining 12 to produce small values")
-	}
-	if create != 1 || update != 2 || drift != 3 {
-		t.Fatalf("got create=%d update=%d drift=%d, want 1, 2, 3", create, update, drift)
-	}
+func (s *quotaAssignmentStore) setOrganizationQuota(orgID string, value int64) {
+	s.orgQuota[orgID] = value
+}
 
-	min := int64(12000)
-	create, update, drift, ok = chooseAccountGroupQuotaTestValues(100000, &min)
+func (s *quotaAssignmentStore) setAccountGroup(aid, orgID string) {
+	s.accountGroups[aid] = orgID
+}
+
+func (s *quotaAssignmentStore) assign(orgID, aid string, value int64) {
+	if s.assignments[orgID] == nil {
+		s.assignments[orgID] = map[string]int64{}
+	}
+	s.assignments[orgID][aid] = value
+}
+
+func (s *quotaAssignmentStore) unassign(orgID, aid string) {
+	delete(s.assignments[orgID], aid)
+}
+
+func (s *quotaAssignmentStore) assignment(orgID, aid string) (int64, bool) {
+	value, ok := s.assignments[orgID][aid]
+	return value, ok
+}
+
+func (s *quotaAssignmentStore) assertAssignment(t *testing.T, orgID, aid string, want int64) {
+	t.Helper()
+	got, ok := s.assignment(orgID, aid)
 	if !ok {
-		t.Fatal("expected remaining 100000 with min 12000 to produce values")
+		t.Fatalf("missing quota assignment for %s/%s", orgID, aid)
 	}
-	if create != 12000 || update != 12001 || drift != 12002 {
-		t.Fatalf("got create=%d update=%d drift=%d, want 12000, 12001, 12002", create, update, drift)
+	if got != want {
+		t.Fatalf("quota assignment for %s/%s = %d, want %d", orgID, aid, got, want)
 	}
+}
+
+func (s *quotaAssignmentStore) handler(t *testing.T) http.HandlerFunc {
+	t.Helper()
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/quotas":
+			_, _ = w.Write(s.quotasJSON())
+		case r.Method == http.MethodGet && r.URL.Path == "/account-groups":
+			_, _ = w.Write(s.accountGroupsJSON())
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/account-groups/"):
+			aid := strings.TrimPrefix(r.URL.Path, "/account-groups/")
+			orgID, ok := s.accountGroups[aid]
+			if !ok {
+				http.Error(w, "not found", http.StatusNotFound)
+				return
+			}
+			_, _ = w.Write([]byte(fmt.Sprintf(`{"aid":%q,"orgId":%q}`, aid, orgID)))
+		case r.Method == http.MethodPost && r.URL.Path == "/quotas/account-groups/assign":
+			var body usage.OrganizationsQuotasAssign
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode assign body: %v", err)
+				http.Error(w, "invalid json", http.StatusBadRequest)
+				return
+			}
+			for _, org := range body.Organizations {
+				for _, assignment := range org.AccountGroups {
+					s.assign(org.GetOrgId(), assignment.GetAid(), assignment.GetValue())
+				}
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(s.quotasJSON())
+		case r.Method == http.MethodPost && r.URL.Path == "/quotas/account-groups/unassign":
+			var body usage.OrganizationsQuotasUnassign
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode unassign body: %v", err)
+				http.Error(w, "invalid json", http.StatusBadRequest)
+				return
+			}
+			for _, org := range body.Organizations {
+				for _, aid := range org.AccountGroups {
+					s.unassign(org.GetOrgId(), aid)
+				}
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			http.Error(w, "unexpected request", http.StatusNotFound)
+		}
+	}
+}
+
+func (s *quotaAssignmentStore) quotasJSON() []byte {
+	type assignment struct {
+		Value int64  `json:"value"`
+		Aid   string `json:"aid"`
+	}
+	type quota struct {
+		OrganizationQuota struct {
+			Value int64  `json:"value"`
+			OrgID string `json:"orgId"`
+		} `json:"organizationQuota"`
+		AccountGroupQuotas []assignment `json:"accountGroupQuotas"`
+	}
+	payload := struct {
+		Quotas []quota `json:"quotas"`
+	}{}
+	for orgID, orgValue := range s.orgQuota {
+		item := quota{}
+		item.OrganizationQuota.Value = orgValue
+		item.OrganizationQuota.OrgID = orgID
+		for aid, value := range s.assignments[orgID] {
+			item.AccountGroupQuotas = append(item.AccountGroupQuotas, assignment{Value: value, Aid: aid})
+		}
+		payload.Quotas = append(payload.Quotas, item)
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return []byte(`{"quotas":[]}`)
+	}
+	return body
+}
+
+func (s *quotaAssignmentStore) accountGroupsJSON() []byte {
+	type group struct {
+		Aid   string `json:"aid"`
+		OrgID string `json:"orgId"`
+	}
+	payload := struct {
+		AccountGroups []group `json:"accountGroups"`
+	}{}
+	for aid, orgID := range s.accountGroups {
+		payload.AccountGroups = append(payload.AccountGroups, group{Aid: aid, OrgID: orgID})
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return []byte(`{"accountGroups":[]}`)
+	}
+	return body
 }
 
 func testQuotaAPIClient(server *httptest.Server) *client.APIClient {

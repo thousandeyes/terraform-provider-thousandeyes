@@ -10,7 +10,7 @@ Manages a quota assignment for one account group within an organization. The res
 
 The API token must have the `Edit organization and account group quotas` management permission. The `GET /quotas` operation used to refresh state also requires this permission. A token without the permission will receive an actionable insufficient-permissions error.
 
-`GET /quotas` may omit `organizationQuota` or `orgId`. In that case the provider verifies the account group's organization with the Account Groups API before matching the assignment. If ownership cannot be verified, refresh and import return an error and leave existing Terraform state unchanged.
+`GET /quotas` may omit `organizationQuota` or `orgId`. In that case the provider verifies the exact account group and organization with `GET /account-groups` (list account groups). That call requires permission to list account groups. If the list cannot confirm the group and organization, the provider falls back to `GET /account-groups/{id}`, which must also be allowed. Create and update perform this verification before assigning a quota so a write cannot succeed and then fail during refresh. If ownership cannot be verified, the provider returns an error and leaves existing Terraform state unchanged.
 
 ## Example Usage
 
