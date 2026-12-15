@@ -10,6 +10,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/resource"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/client"
 	"github.com/thousandeyes/thousandeyes-sdk-go/v4/usage"
 )
 
@@ -129,6 +130,7 @@ func TestAccThousandEyesAccountGroupQuotaInsufficientPermissions(t *testing.T) {
 	resource.Test(t, resource.TestCase{
 		PreCheck: func() {
 			testAccPreCheck(t)
+			// restore=false: this test must not write, so cleanup is not armed.
 			testAccPrepareAccountGroupQuota(t, orgID, aid, false)
 			t.Setenv("TE_TOKEN", token)
 		},
@@ -137,8 +139,8 @@ func TestAccThousandEyesAccountGroupQuotaInsufficientPermissions(t *testing.T) {
 			{
 				Config: config,
 				// Create reads GET /quotas first. A token without quota-edit usually 403s
-				// there with the quota-edit message. If GET /quotas omits orgId, create
-				// falls back to the Account Groups API and the error names that permission.
+				// there with the quota-edit message. If GET /quotas omits orgId on the
+				// target assignment, create falls back to the Account Groups API.
 				ExpectError: regexp.MustCompile("insufficient permissions"),
 			},
 		},
@@ -195,18 +197,23 @@ type accountGroupQuotaSnapshot struct {
 	orgQuota    usage.Quota
 	hasOrgQuota bool
 	original    *int64
+	values      testAccAccountGroupQuotaValues
 	armed       bool
 }
 
-func testAccPrepareAccountGroupQuota(t *testing.T, orgID, aid string, requireCapacity bool) (*accountGroupQuotaSnapshot, testAccAccountGroupQuotaValues) {
+// testAccPrepareAccountGroupQuota snapshots the target assignment. restore is true
+// only for tests that assign a quota: those check remaining capacity and arm cleanup.
+// A denied request passes restore=false so cleanup cannot write.
+func testAccPrepareAccountGroupQuota(t *testing.T, orgID, aid string, restore bool) (*accountGroupQuotaSnapshot, testAccAccountGroupQuotaValues) {
 	t.Helper()
 	testAccVerifyAccountGroupOrganization(t, orgID, aid)
 	snapshot := testAccSnapshotAccountGroupQuota(t, orgID, aid)
 	values := testAccChooseAccountGroupQuotaValues(t, snapshot, aid)
-	if requireCapacity {
+	snapshot.values = values
+	if restore {
 		testAccRequirePreprovisionedQuota(t, snapshot, aid, values.drift)
+		snapshot.armCleanup(t)
 	}
-	snapshot.armCleanup(t)
 	return snapshot, values
 }
 
@@ -231,19 +238,41 @@ func testAccAccountGroupCloudUnitsUsed(t *testing.T, aid string) int64 {
 	if testClient == nil || aid == "" {
 		return 0
 	}
-	resp, _, err := (*usage.UsageAPIService)(&testClient.Common).GetUsage().Aid(aid).Execute()
-	if err != nil || resp == nil || !resp.HasUsage() {
+	// GET /usage?aid=... uses aid as organization context. cloudUnitsUsed is still
+	// organization-wide. Expand tests and sum units for this account group only.
+	resp, _, err := (*usage.UsageAPIService)(&testClient.Common).GetUsage().Aid(aid).Expand([]usage.ExpandUsageOptions{usage.EXPANDUSAGEOPTIONS_TEST}).Execute()
+	if err != nil || resp == nil {
 		return 0
 	}
-	details := resp.GetUsage()
-	var floor int64
-	if details.HasCloudUnitsUsed() && details.GetCloudUnitsUsed() > floor {
-		floor = details.GetCloudUnitsUsed()
+	return accountGroupCloudUnitsUsedFromUsage(resp, aid)
+}
+
+// accountGroupCloudUnitsUsedFromUsage sums test-level usage for aid. It ignores
+// organization-wide cloudUnitsUsed/cloudUnitsProjected on the usage payload.
+func accountGroupCloudUnitsUsedFromUsage(resp *usage.Usage, aid string) int64 {
+	if resp == nil || aid == "" {
+		return 0
 	}
-	if details.HasCloudUnitsProjected() && details.GetCloudUnitsProjected() > floor {
-		floor = details.GetCloudUnitsProjected()
+	details, ok := resp.GetUsageOk()
+	if !ok || details == nil {
+		return 0
 	}
-	return floor
+	var used, projected int64
+	for _, testUsage := range details.GetTests() {
+		if testUsage.GetAid() != aid {
+			continue
+		}
+		if testUsage.HasCloudUnitsUsed() {
+			used += testUsage.GetCloudUnitsUsed()
+		}
+		if testUsage.HasCloudUnitsProjected() {
+			projected += testUsage.GetCloudUnitsProjected()
+		}
+	}
+	if projected > used {
+		return projected
+	}
+	return used
 }
 
 func testAccSnapshotAccountGroupQuota(t *testing.T, orgID, aid string) *accountGroupQuotaSnapshot {
@@ -291,34 +320,51 @@ func (s *accountGroupQuotaSnapshot) armCleanup(t *testing.T) {
 
 func (s *accountGroupQuotaSnapshot) restore(t *testing.T) {
 	t.Helper()
-	if s == nil || !s.armed || testClient == nil {
-		return
-	}
-	current, found, err := readAccountGroupQuotaAssignment(s.orgID, s.aid)
-	if err != nil {
-		t.Errorf("failed to read quota for account group %s before restore: %v", s.aid, err)
-		return
-	}
-	if accountGroupQuotaMatchesSnapshot(found, current, s.original) {
-		return
-	}
-	if s.original == nil {
-		if err := unassignAccountGroupQuota(testClient, s.orgID, s.aid); err != nil {
-			t.Errorf("failed to restore absent quota for account group %s: %v", s.aid, err)
-		}
-		return
-	}
-	if err := assignAccountGroupQuota(testClient, s.orgID, s.aid, *s.original); err != nil {
-		t.Errorf("failed to restore quota %d for account group %s: %v", *s.original, s.aid, err)
+	if err := s.restoreWithClient(testClient); err != nil {
+		t.Errorf("%v", err)
 	}
 }
 
-func readAccountGroupQuotaAssignment(orgID, aid string) (*int64, bool, error) {
-	resp, _, err := quotasAPI(testClient).GetQuotas().Execute()
+func (s *accountGroupQuotaSnapshot) restoreWithClient(apiClient *client.APIClient) error {
+	if s == nil || !s.armed || apiClient == nil {
+		return nil
+	}
+	current, found, err := readAccountGroupQuotaAssignment(apiClient, s.orgID, s.aid)
+	if err != nil {
+		return fmt.Errorf("failed to read quota for account group %s before restore: %w", s.aid, err)
+	}
+	action := accountGroupQuotaRestoreAction(found, current, s.original)
+	if action == restoreQuotaAssign || action == restoreQuotaUnassign {
+		if !accountGroupQuotaChangeMadeByTest(found, current, s.original, s.values) {
+			return nil
+		}
+	}
+	switch action {
+	case restoreQuotaStopMissingValue:
+		return fmt.Errorf("quota assignment for organization %s and account group %s has no value; refusing to modify it", s.orgID, s.aid)
+	case restoreQuotaNone:
+		return nil
+	case restoreQuotaUnassign:
+		if err := unassignAccountGroupQuota(apiClient, s.orgID, s.aid); err != nil {
+			return fmt.Errorf("failed to restore absent quota for account group %s: %w", s.aid, err)
+		}
+		return nil
+	case restoreQuotaAssign:
+		if err := assignAccountGroupQuota(apiClient, s.orgID, s.aid, *s.original); err != nil {
+			return fmt.Errorf("failed to restore quota %d for account group %s: %w", *s.original, s.aid, err)
+		}
+		return nil
+	default:
+		return nil
+	}
+}
+
+func readAccountGroupQuotaAssignment(apiClient *client.APIClient, orgID, aid string) (*int64, bool, error) {
+	resp, _, err := quotasAPI(apiClient).GetQuotas().Execute()
 	if err != nil {
 		return nil, false, err
 	}
-	assignment, found, lookupErr := lookupAccountGroupQuotaAssignment(testClient, resp, orgID, aid)
+	assignment, found, lookupErr := lookupAccountGroupQuotaAssignment(apiClient, resp, orgID, aid)
 	if lookupErr != nil {
 		return nil, false, lookupErr
 	}
@@ -330,6 +376,46 @@ func readAccountGroupQuotaAssignment(orgID, aid string) (*int64, bool, error) {
 	}
 	value := assignment.GetValue()
 	return &value, true, nil
+}
+
+type accountGroupQuotaRestoreDecision int
+
+const (
+	restoreQuotaNone accountGroupQuotaRestoreDecision = iota
+	restoreQuotaAssign
+	restoreQuotaUnassign
+	restoreQuotaStopMissingValue
+)
+
+func accountGroupQuotaRestoreAction(found bool, current, original *int64) accountGroupQuotaRestoreDecision {
+	if found && current == nil {
+		return restoreQuotaStopMissingValue
+	}
+	if accountGroupQuotaMatchesSnapshot(found, current, original) {
+		return restoreQuotaNone
+	}
+	if original == nil {
+		return restoreQuotaUnassign
+	}
+	return restoreQuotaAssign
+}
+
+// accountGroupQuotaChangeMadeByTest reports whether current looks like a value this
+// test assigned (create/update/drift) or a removal of a snapshot the test owned.
+// An unrelated value is left untouched.
+func accountGroupQuotaChangeMadeByTest(found bool, current, original *int64, values testAccAccountGroupQuotaValues) bool {
+	if !found {
+		return original != nil
+	}
+	if current == nil {
+		return false
+	}
+	for _, value := range []int64{values.create, values.update, values.drift} {
+		if *current == value {
+			return true
+		}
+	}
+	return false
 }
 
 func accountGroupQuotaMatchesSnapshot(found bool, current *int64, original *int64) bool {
