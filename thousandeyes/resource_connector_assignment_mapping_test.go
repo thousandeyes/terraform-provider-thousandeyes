@@ -6,8 +6,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/thousandeyes/terraform-provider-thousandeyes/thousandeyes/schemas"
 	"github.com/thousandeyes/thousandeyes-sdk-go/v4/client"
 )
 
@@ -94,6 +97,140 @@ func TestSetOperationConnectorsRequestMapping(t *testing.T) {
 	apiClient := assignmentTestClient(server)
 	if _, err := setOperationConnectors(apiClient, "credential-vault", "operation-id", []string{"conjur-connector-id"}, true); err != nil {
 		t.Fatalf("set operation connectors: %v", err)
+	}
+}
+
+func TestPanoramaConnectorAssignmentLifecycleMapping(t *testing.T) {
+	requests := []struct {
+		method       string
+		operationIDs []string
+		response     string
+	}{
+		{method: http.MethodPut, operationIDs: []string{"operation-1"}, response: `{"items":["operation-1"]}`},
+		{method: http.MethodGet, response: `{"items":["operation-1"]}`},
+		{method: http.MethodPut, operationIDs: []string{"operation-2"}, response: `{"items":["operation-2"]}`},
+		{method: http.MethodGet, response: `{"items":["operation-2"]}`},
+		{method: http.MethodPut, operationIDs: []string{}, response: `{"items":[]}`},
+	}
+	requestIndex := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requestIndex >= len(requests) {
+			t.Errorf("unexpected extra request: %s %s", r.Method, r.URL.Path)
+			http.Error(w, "unexpected request", http.StatusInternalServerError)
+			return
+		}
+		expected := requests[requestIndex]
+		requestIndex++
+		if r.Method != expected.method || r.URL.Path != "/connectors/panorama/connector-id/operations" {
+			t.Errorf("request = %s %s, want %s /connectors/panorama/connector-id/operations", r.Method, r.URL.Path, expected.method)
+		}
+		if got := r.URL.Query().Get("aid"); got != "1234" {
+			t.Errorf("aid = %q, want 1234", got)
+		}
+		if expected.method == http.MethodPut {
+			var operationIDs []string
+			if err := json.NewDecoder(r.Body).Decode(&operationIDs); err != nil {
+				t.Errorf("decode request body: %v", err)
+			}
+			if !reflect.DeepEqual(operationIDs, expected.operationIDs) {
+				t.Errorf("operation IDs = %#v, want %#v", operationIDs, expected.operationIDs)
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(expected.response))
+	}))
+	defer server.Close()
+
+	data := schema.TestResourceDataRaw(t, schemas.ConnectorAssignmentSchema, map[string]interface{}{
+		"connector_type": "panorama",
+		"connector_id":   "connector-id",
+		"operation_ids":  []interface{}{"operation-1"},
+	})
+	apiClient := assignmentTestClient(server)
+	if err := resourceConnectorAssignmentCreate(data, apiClient); err != nil {
+		t.Fatalf("create assignment: %v", err)
+	}
+	if got := data.Id(); got != "panorama/connector-id" {
+		t.Fatalf("assignment ID = %q, want panorama/connector-id", got)
+	}
+	if got := expandOperationIDs(data); !reflect.DeepEqual(got, []string{"operation-1"}) {
+		t.Fatalf("created assignment state = %#v, want operation-1", got)
+	}
+
+	if err := data.Set("operation_ids", []string{"operation-2"}); err != nil {
+		t.Fatalf("set changed operation IDs: %v", err)
+	}
+	if err := resourceConnectorAssignmentUpdate(data, apiClient); err != nil {
+		t.Fatalf("update assignment: %v", err)
+	}
+	if got := expandOperationIDs(data); !reflect.DeepEqual(got, []string{"operation-2"}) {
+		t.Fatalf("updated assignment state = %#v, want operation-2", got)
+	}
+
+	if err := resourceConnectorAssignmentDelete(data, apiClient); err != nil {
+		t.Fatalf("remove assignment: %v", err)
+	}
+	if got := data.Id(); got != "" {
+		t.Fatalf("assignment ID after removal = %q, want empty", got)
+	}
+	if requestIndex != len(requests) {
+		t.Fatalf("received %d requests, want %d", requestIndex, len(requests))
+	}
+}
+
+func TestPanoramaConnectorAssignmentAPIErrorHandling(t *testing.T) {
+	for _, operation := range []string{"create", "update", "read", "delete"} {
+		t.Run(operation, func(t *testing.T) {
+			requestCount := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requestCount++
+				wantMethod := http.MethodPut
+				if operation == "read" {
+					wantMethod = http.MethodGet
+				}
+				if r.Method != wantMethod || r.URL.Path != "/connectors/panorama/connector-id/operations" {
+					t.Errorf("request = %s %s, want %s /connectors/panorama/connector-id/operations", r.Method, r.URL.Path, wantMethod)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"message":"intentional assignment failure"}`))
+			}))
+			defer server.Close()
+
+			data := schema.TestResourceDataRaw(t, schemas.ConnectorAssignmentSchema, map[string]interface{}{
+				"connector_type": "panorama",
+				"connector_id":   "connector-id",
+				"operation_ids":  []interface{}{"operation-1"},
+			})
+			if operation != "create" {
+				data.SetId("panorama/connector-id")
+			}
+
+			var err error
+			apiClient := assignmentTestClient(server)
+			switch operation {
+			case "create":
+				err = resourceConnectorAssignmentCreate(data, apiClient)
+			case "update":
+				err = resourceConnectorAssignmentUpdate(data, apiClient)
+			case "read":
+				err = resourceConnectorAssignmentRead(data, apiClient)
+			case "delete":
+				err = resourceConnectorAssignmentDelete(data, apiClient)
+			}
+			if err == nil || !strings.Contains(err.Error(), "400") {
+				t.Fatalf("operation error = %v, want HTTP 400 error", err)
+			}
+			if requestCount != 1 {
+				t.Fatalf("received %d requests, want exactly one", requestCount)
+			}
+			if operation == "create" && data.Id() != "" {
+				t.Fatalf("failed create set assignment ID %q", data.Id())
+			}
+			if operation != "create" && data.Id() != "panorama/connector-id" {
+				t.Fatalf("failed %s changed assignment ID to %q", operation, data.Id())
+			}
+		})
 	}
 }
 

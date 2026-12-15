@@ -59,12 +59,12 @@ func TestPanoramaConnectorRequestAndResponseMapping(t *testing.T) {
 			"type":     "pan-key-gen",
 			"username": "terraform",
 			"password": "configured-password",
-			"key_ttl":  10,
+			"key_ttl":  30,
 		}},
 	})
 	keyGenRequest := buildPanoramaConnectorRequest(keyGenData)
 	keyGenAuth := keyGenRequest.Authentication.PanoramaKeyGenAuthentication
-	if keyGenAuth == nil || keyGenAuth.Username != "terraform" || keyGenAuth.Password != "configured-password" || keyGenAuth.KeyTtl != 10 {
+	if keyGenAuth == nil || keyGenAuth.Username != "terraform" || keyGenAuth.Password != "configured-password" || keyGenAuth.KeyTtl != 30 {
 		t.Fatalf("unexpected Panorama key generation request: %#v", keyGenRequest.Authentication)
 	}
 }
@@ -135,6 +135,7 @@ func TestCredentialVaultOperationRequestAndResponseMapping(t *testing.T) {
 		t.Fatalf("unmarshal request: %v", err)
 	}
 	want := map[string]interface{}{
+		"type": "credential-vault",
 		"name": "Credential test",
 		"secrets": []interface{}{map[string]interface{}{
 			"name":      "username",
@@ -166,16 +167,44 @@ func TestCredentialVaultOperationRequestAndResponseMapping(t *testing.T) {
 	if len(secrets) != 1 || secrets[0].(map[string]interface{})["id"] != "secret-id" {
 		t.Fatalf("unexpected secret state: %#v", secrets)
 	}
-	updateRequest, err := json.Marshal(buildCredentialVaultOperationRequest(d))
-	if err != nil {
-		t.Fatalf("marshal update request: %v", err)
+}
+
+func TestBuildCredentialVaultSecretsMatchesIDsByMappingIdentity(t *testing.T) {
+	first := map[string]interface{}{"id": "id-first", "name": "first", "secret_key": "team/first"}
+	second := map[string]interface{}{"id": "id-second", "name": "second", "secret_key": "team/second"}
+	third := map[string]interface{}{"id": "id-third", "name": "third", "secret_key": "team/third"}
+
+	tests := []struct {
+		name    string
+		prior   []interface{}
+		planned []interface{}
+		wantIDs []string
+	}{
+		{
+			name:    "removing first mapping",
+			prior:   []interface{}{first, second, third},
+			planned: []interface{}{second, third},
+			wantIDs: []string{"id-second", "id-third"},
+		},
+		{
+			name:    "reordering mappings",
+			prior:   []interface{}{first, second, third},
+			planned: []interface{}{third, first, second},
+			wantIDs: []string{"id-third", "id-first", "id-second"},
+		},
 	}
-	var updateBody map[string]interface{}
-	if err := json.Unmarshal(updateRequest, &updateBody); err != nil {
-		t.Fatalf("unmarshal update request: %v", err)
-	}
-	updateSecrets := updateBody["secrets"].([]interface{})
-	if updateSecrets[0].(map[string]interface{})["id"] != "secret-id" {
-		t.Fatalf("update request omitted the computed secret ID: %#v", updateSecrets)
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := buildCredentialVaultSecrets(test.planned, test.prior)
+			if len(got) != len(test.wantIDs) {
+				t.Fatalf("built %d mappings, want %d", len(got), len(test.wantIDs))
+			}
+			for i, wantID := range test.wantIDs {
+				if got[i].Id == nil || *got[i].Id != wantID {
+					t.Errorf("mapping %d ID = %v, want %q", i, got[i].Id, wantID)
+				}
+			}
+		})
 	}
 }

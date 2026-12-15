@@ -46,6 +46,9 @@ func resourceConnectorAssignmentImport(_ context.Context, d *schema.ResourceData
 	if err := d.Set("connector_id", connectorID); err != nil {
 		return nil, err
 	}
+	if err := d.Set("confirm_disabled_objects", false); err != nil {
+		return nil, err
+	}
 	return []*schema.ResourceData{d}, resourceConnectorAssignmentRead(d, m)
 }
 

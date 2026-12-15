@@ -13,8 +13,19 @@ import (
 	"github.com/thousandeyes/thousandeyes-sdk-go/v4/connectors"
 )
 
+const (
+	acceptancePanoramaTarget            = "https://panorama.example.com"
+	acceptancePanoramaToken             = "placeholder-panorama-api-key"
+	acceptanceConjurTarget              = "https://conjur.example.com"
+	acceptanceConjurAccount             = "terraform-acceptance"
+	acceptanceConjurHostID              = "host/terraform-acceptance"
+	acceptanceConjurAPIKey              = "placeholder-conjur-api-key"
+	acceptanceCredentialVaultSecretName = "terraform-acceptance"
+	acceptanceCredentialVaultSecretKey  = "terraform/acceptance/placeholder"
+)
+
 func TestAccPanoramaConnectorCRUD(t *testing.T) {
-	env := requireConnectorAcceptanceEnv(t, "TE_PANORAMA_TARGET", "TE_PANORAMA_TOKEN")
+	requireConnectorAcceptance(t)
 	resourceName := "thousandeyes_panorama_connector.test"
 	name := fmt.Sprintf("Terraform Panorama %d", time.Now().UnixNano())
 
@@ -31,7 +42,7 @@ func TestAccPanoramaConnectorCRUD(t *testing.T) {
 		},
 		Steps: []resource.TestStep{
 			{
-				Config: panoramaConnectorAcceptanceConfig(name, env["TE_PANORAMA_TARGET"], env["TE_PANORAMA_TOKEN"]),
+				Config: panoramaConnectorAcceptanceConfig(name),
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr(resourceName, "name", name),
 					resource.TestCheckResourceAttr(resourceName, "type", "panorama"),
@@ -39,16 +50,16 @@ func TestAccPanoramaConnectorCRUD(t *testing.T) {
 				),
 			},
 			{
-				Config:             panoramaConnectorAcceptanceConfig(name, env["TE_PANORAMA_TARGET"], env["TE_PANORAMA_TOKEN"]),
+				Config:             panoramaConnectorAcceptanceConfig(name),
 				PlanOnly:           true,
 				ExpectNonEmptyPlan: false,
 			},
 			{
-				Config: panoramaConnectorAcceptanceConfig(name+" updated", env["TE_PANORAMA_TARGET"], env["TE_PANORAMA_TOKEN"]),
+				Config: panoramaConnectorAcceptanceConfig(name + " updated"),
 				Check:  resource.TestCheckResourceAttr(resourceName, "name", name+" updated"),
 			},
 			{
-				Config:             panoramaConnectorAcceptanceConfig(name+" updated", env["TE_PANORAMA_TARGET"], env["TE_PANORAMA_TOKEN"]),
+				Config:             panoramaConnectorAcceptanceConfig(name + " updated"),
 				PlanOnly:           true,
 				ExpectNonEmptyPlan: false,
 			},
@@ -57,7 +68,7 @@ func TestAccPanoramaConnectorCRUD(t *testing.T) {
 }
 
 func TestAccConjurConnectorCRUD(t *testing.T) {
-	env := requireConnectorAcceptanceEnv(t, "TE_CONJUR_TARGET", "TE_CONJUR_ACCOUNT", "TE_CONJUR_HOST_ID", "TE_CONJUR_API_KEY")
+	requireConnectorAcceptance(t)
 	resourceName := "thousandeyes_conjur_connector.test"
 	name := fmt.Sprintf("Terraform Conjur %d", time.Now().UnixNano())
 
@@ -74,24 +85,24 @@ func TestAccConjurConnectorCRUD(t *testing.T) {
 		},
 		Steps: []resource.TestStep{
 			{
-				Config: conjurConnectorAcceptanceConfig(name, env),
+				Config: conjurConnectorAcceptanceConfig(name),
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr(resourceName, "name", name),
-					resource.TestCheckResourceAttr(resourceName, "account", env["TE_CONJUR_ACCOUNT"]),
+					resource.TestCheckResourceAttr(resourceName, "account", acceptanceConjurAccount),
 					resource.TestCheckResourceAttrSet(resourceName, "id"),
 				),
 			},
 			{
-				Config:             conjurConnectorAcceptanceConfig(name, env),
+				Config:             conjurConnectorAcceptanceConfig(name),
 				PlanOnly:           true,
 				ExpectNonEmptyPlan: false,
 			},
 			{
-				Config: conjurConnectorAcceptanceConfig(name+" updated", env),
+				Config: conjurConnectorAcceptanceConfig(name + " updated"),
 				Check:  resource.TestCheckResourceAttr(resourceName, "name", name+" updated"),
 			},
 			{
-				Config:             conjurConnectorAcceptanceConfig(name+" updated", env),
+				Config:             conjurConnectorAcceptanceConfig(name + " updated"),
 				PlanOnly:           true,
 				ExpectNonEmptyPlan: false,
 			},
@@ -100,9 +111,25 @@ func TestAccConjurConnectorCRUD(t *testing.T) {
 }
 
 func TestAccCredentialVaultOperationCRUD(t *testing.T) {
-	env := requireConnectorAcceptanceEnv(t, "TE_CREDENTIAL_VAULT_SECRET_NAME", "TE_CREDENTIAL_VAULT_SECRET_KEY")
+	requireConnectorAcceptance(t)
 	resourceName := "thousandeyes_credential_vault_operation.test"
 	name := fmt.Sprintf("Terraform Credential Vault %d", time.Now().UnixNano())
+	secretMappingID := ""
+	checkSecretMappingID := func(s *terraform.State) error {
+		resourceState, ok := s.RootModule().Resources[resourceName]
+		if !ok {
+			return fmt.Errorf("Credential Vault operation %s not found in state", resourceName)
+		}
+		id := resourceState.Primary.Attributes["secrets.0.id"]
+		if id == "" {
+			return fmt.Errorf("Credential Vault mapping ID is empty")
+		}
+		if secretMappingID != "" && secretMappingID != id {
+			return fmt.Errorf("Credential Vault mapping ID changed from %q to %q during update", secretMappingID, id)
+		}
+		secretMappingID = id
+		return nil
+	}
 
 	resource.Test(t, resource.TestCase{
 		PreCheck:          func() { testAccPreCheck(t) },
@@ -117,95 +144,38 @@ func TestAccCredentialVaultOperationCRUD(t *testing.T) {
 		},
 		Steps: []resource.TestStep{
 			{
-				Config: credentialVaultAcceptanceConfig(name, env),
+				Config: credentialVaultAcceptanceConfig(name),
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr(resourceName, "name", name),
 					resource.TestCheckResourceAttr(resourceName, "type", "credential-vault"),
 					resource.TestCheckResourceAttr(resourceName, "secrets.#", "1"),
 					resource.TestCheckResourceAttrSet(resourceName, "id"),
+					checkSecretMappingID,
 				),
 			},
 			{
-				Config:             credentialVaultAcceptanceConfig(name, env),
+				Config:             credentialVaultAcceptanceConfig(name),
 				PlanOnly:           true,
 				ExpectNonEmptyPlan: false,
 			},
 			{
-				Config: credentialVaultAcceptanceConfig(name+" updated", env),
-				Check:  resource.TestCheckResourceAttr(resourceName, "name", name+" updated"),
-			},
-			{
-				Config:             credentialVaultAcceptanceConfig(name+" updated", env),
-				PlanOnly:           true,
-				ExpectNonEmptyPlan: false,
-			},
-		},
-	})
-}
-
-func TestAccPanoramaConnectorAssignments(t *testing.T) {
-	env := requireConnectorAcceptanceEnv(t, "TE_PANORAMA_TARGET", "TE_PANORAMA_TOKEN")
-	name := fmt.Sprintf("Terraform Panorama assignment %d", time.Now().UnixNano())
-	firstID := "thousandeyes_webhook_operation.first.id"
-	secondID := "thousandeyes_webhook_operation.second.id"
-
-	resource.Test(t, resource.TestCase{
-		PreCheck:          func() { testAccPreCheck(t) },
-		ProviderFactories: providerFactories,
-		CheckDestroy: func(s *terraform.State) error {
-			for _, rs := range s.RootModule().Resources {
-				if rs.Type != "thousandeyes_connector_assignment" {
-					continue
-				}
-				assignments, err := getConnectorOperationsForType(testClient, "panorama", rs.Primary.Attributes["connector_id"])
-				if err != nil && !IsNotFoundError(err) {
-					return err
-				}
-				if assignments != nil && len(assignments.Items) != 0 {
-					return fmt.Errorf("expected no Panorama connector assignments after destroy, found %d", len(assignments.Items))
-				}
-			}
-			return nil
-		},
-		Steps: []resource.TestStep{
-			{
-				Config: panoramaAssignmentAcceptanceConfig(name, env, []string{firstID}),
+				Config: credentialVaultAcceptanceConfig(name + " updated"),
 				Check: resource.ComposeTestCheckFunc(
-					resource.TestCheckResourceAttr("thousandeyes_connector_assignment.test", "connector_type", "panorama"),
-					resource.TestCheckResourceAttr("thousandeyes_connector_assignment.test", "operation_ids.#", "1"),
+					resource.TestCheckResourceAttr(resourceName, "name", name+" updated"),
+					checkSecretMappingID,
 				),
 			},
 			{
-				Config:             panoramaAssignmentAcceptanceConfig(name, env, []string{firstID}),
+				Config:             credentialVaultAcceptanceConfig(name + " updated"),
 				PlanOnly:           true,
 				ExpectNonEmptyPlan: false,
-			},
-			{
-				Config: panoramaAssignmentAcceptanceConfig(name, env, []string{secondID}),
-				Check:  resource.TestCheckResourceAttr("thousandeyes_connector_assignment.test", "operation_ids.#", "1"),
-			},
-			{
-				Config:             panoramaAssignmentAcceptanceConfig(name, env, []string{secondID}),
-				PlanOnly:           true,
-				ExpectNonEmptyPlan: false,
-			},
-			{
-				Config: panoramaAssignmentAcceptanceConfig(name, env, []string{}),
-				Check:  resource.TestCheckResourceAttr("thousandeyes_connector_assignment.test", "operation_ids.#", "0"),
 			},
 		},
 	})
 }
 
 func TestAccCredentialVaultOperationConnectorAssignments(t *testing.T) {
-	env := requireConnectorAcceptanceEnv(t,
-		"TE_CONJUR_TARGET",
-		"TE_CONJUR_ACCOUNT",
-		"TE_CONJUR_HOST_ID",
-		"TE_CONJUR_API_KEY",
-		"TE_CREDENTIAL_VAULT_SECRET_NAME",
-		"TE_CREDENTIAL_VAULT_SECRET_KEY",
-	)
+	requireConnectorAcceptance(t)
 	name := fmt.Sprintf("Terraform Credential Vault assignment %d", time.Now().UnixNano())
 
 	resource.Test(t, resource.TestCase{
@@ -229,51 +199,114 @@ func TestAccCredentialVaultOperationConnectorAssignments(t *testing.T) {
 		},
 		Steps: []resource.TestStep{
 			{
-				Config: credentialVaultAssignmentAcceptanceConfig(name, env, "thousandeyes_conjur_connector.primary.id"),
+				Config: credentialVaultAssignmentAcceptanceConfig(name, "thousandeyes_conjur_connector.primary.id"),
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr("thousandeyes_operation_connector_assignment.test", "operation_type", "credential-vault"),
 					resource.TestCheckResourceAttr("thousandeyes_operation_connector_assignment.test", "connector_ids.#", "1"),
 				),
 			},
 			{
-				Config:             credentialVaultAssignmentAcceptanceConfig(name, env, "thousandeyes_conjur_connector.primary.id"),
+				Config:             credentialVaultAssignmentAcceptanceConfig(name, "thousandeyes_conjur_connector.primary.id"),
 				PlanOnly:           true,
 				ExpectNonEmptyPlan: false,
 			},
 			{
-				Config: credentialVaultAssignmentAcceptanceConfig(name, env, "thousandeyes_conjur_connector.alternate.id"),
+				Config: credentialVaultAssignmentAcceptanceConfig(name, "thousandeyes_conjur_connector.alternate.id"),
 				Check:  resource.TestCheckResourceAttr("thousandeyes_operation_connector_assignment.test", "connector_ids.#", "1"),
 			},
 			{
-				Config:             credentialVaultAssignmentAcceptanceConfig(name, env, "thousandeyes_conjur_connector.alternate.id"),
+				Config:             credentialVaultAssignmentAcceptanceConfig(name, "thousandeyes_conjur_connector.alternate.id"),
 				PlanOnly:           true,
 				ExpectNonEmptyPlan: false,
 			},
 			{
-				Config: credentialVaultAssignmentAcceptanceConfig(name, env, ""),
+				Config: credentialVaultAssignmentAcceptanceConfig(name, ""),
 				Check:  resource.TestCheckResourceAttr("thousandeyes_operation_connector_assignment.test", "connector_ids.#", "0"),
 			},
 		},
 	})
 }
 
-func requireConnectorAcceptanceEnv(t *testing.T, keys ...string) map[string]string {
+func TestAccConjurConnectorCredentialVaultAssignments(t *testing.T) {
+	requireConnectorAcceptance(t)
+	name := fmt.Sprintf("Terraform Conjur connector assignment %d", time.Now().UnixNano())
+	assignmentName := "thousandeyes_connector_assignment.test"
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:          func() { testAccPreCheck(t) },
+		ProviderFactories: providerFactories,
+		CheckDestroy: func(s *terraform.State) error {
+			for _, rs := range s.RootModule().Resources {
+				if rs.Type != "thousandeyes_connector_assignment" {
+					continue
+				}
+				assignments, err := getConnectorOperationsForType(testClient, "conjur", rs.Primary.Attributes["connector_id"])
+				if err != nil && !IsNotFoundError(err) {
+					return err
+				}
+				if assignments != nil && len(assignments.Items) != 0 {
+					return fmt.Errorf("expected no Conjur connector assignments after destroy, found %d", len(assignments.Items))
+				}
+			}
+			return nil
+		},
+		Steps: []resource.TestStep{
+			{
+				Config: conjurConnectorAssignmentAcceptanceConfig(name, []string{"thousandeyes_credential_vault_operation.primary.id"}),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(assignmentName, "connector_type", "conjur"),
+					resource.TestCheckResourceAttr(assignmentName, "operation_ids.#", "1"),
+					resource.TestCheckTypeSetElemAttrPair(
+						assignmentName,
+						"operation_ids.*",
+						"thousandeyes_credential_vault_operation.primary",
+						"id",
+					),
+				),
+			},
+			{
+				Config:             conjurConnectorAssignmentAcceptanceConfig(name, []string{"thousandeyes_credential_vault_operation.primary.id"}),
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: false,
+			},
+			{
+				Config: conjurConnectorAssignmentAcceptanceConfig(name, []string{"thousandeyes_credential_vault_operation.alternate.id"}),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(assignmentName, "operation_ids.#", "1"),
+					resource.TestCheckTypeSetElemAttrPair(
+						assignmentName,
+						"operation_ids.*",
+						"thousandeyes_credential_vault_operation.alternate",
+						"id",
+					),
+				),
+			},
+			{
+				Config:             conjurConnectorAssignmentAcceptanceConfig(name, []string{"thousandeyes_credential_vault_operation.alternate.id"}),
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: false,
+			},
+			{
+				Config: conjurConnectorAssignmentAcceptanceConfig(name, []string{}),
+				Check:  resource.TestCheckResourceAttr(assignmentName, "operation_ids.#", "0"),
+			},
+			{
+				Config:             conjurConnectorAssignmentAcceptanceConfig(name, []string{}),
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: false,
+			},
+		},
+	})
+}
+
+func requireConnectorAcceptance(t *testing.T) {
 	t.Helper()
 	if os.Getenv("TF_ACC") == "" {
 		t.Skip("Acceptance tests skipped unless env 'TF_ACC' set")
 	}
-	values := make(map[string]string, len(keys))
-	for _, key := range keys {
-		value := os.Getenv(key)
-		if value == "" {
-			t.Skipf("Acceptance test requires environment variable %s", key)
-		}
-		values[key] = value
-	}
-	return values
 }
 
-func panoramaConnectorAcceptanceConfig(name, target, token string) string {
+func panoramaConnectorAcceptanceConfig(name string) string {
 	return fmt.Sprintf(`resource "thousandeyes_panorama_connector" "test" {
   name   = %s
   target = %s
@@ -281,11 +314,15 @@ func panoramaConnectorAcceptanceConfig(name, target, token string) string {
     type  = "other-token"
     token = %s
   }
-}`, strconv.Quote(name), strconv.Quote(target), strconv.Quote(token))
+}`, strconv.Quote(name), strconv.Quote(acceptancePanoramaTarget), strconv.Quote(acceptancePanoramaToken))
 }
 
-func conjurConnectorAcceptanceConfig(name string, env map[string]string) string {
-	return fmt.Sprintf(`resource "thousandeyes_conjur_connector" "test" {
+func conjurConnectorAcceptanceConfig(name string) string {
+	return conjurConnectorAcceptanceResourceConfig("test", name)
+}
+
+func conjurConnectorAcceptanceResourceConfig(resourceName, name string) string {
+	return fmt.Sprintf(`resource "thousandeyes_conjur_connector" "%s" {
   name    = %s
   target  = %s
   account = %s
@@ -296,16 +333,26 @@ func conjurConnectorAcceptanceConfig(name string, env map[string]string) string 
   }
   confirm_disabled_objects = true
 }`,
+		resourceName,
 		strconv.Quote(name),
-		strconv.Quote(env["TE_CONJUR_TARGET"]),
-		strconv.Quote(env["TE_CONJUR_ACCOUNT"]),
-		strconv.Quote(env["TE_CONJUR_HOST_ID"]),
-		strconv.Quote(env["TE_CONJUR_API_KEY"]),
+		strconv.Quote(acceptanceConjurTarget),
+		strconv.Quote(acceptanceConjurAccount),
+		strconv.Quote(acceptanceConjurHostID),
+		strconv.Quote(acceptanceConjurAPIKey),
 	)
 }
 
-func credentialVaultAcceptanceConfig(name string, env map[string]string) string {
-	return fmt.Sprintf(`resource "thousandeyes_credential_vault_operation" "test" {
+func credentialVaultAcceptanceConfig(name string) string {
+	return credentialVaultOperationAcceptanceResourceConfig(
+		"test",
+		name,
+		acceptanceCredentialVaultSecretName,
+		acceptanceCredentialVaultSecretKey,
+	)
+}
+
+func credentialVaultOperationAcceptanceResourceConfig(resourceName, name, secretName, secretKey string) string {
+	return fmt.Sprintf(`resource "thousandeyes_credential_vault_operation" "%s" {
   name = %s
   secrets {
     name       = %s
@@ -313,97 +360,54 @@ func credentialVaultAcceptanceConfig(name string, env map[string]string) string 
   }
   confirm_disabled_objects = true
 }`,
+		resourceName,
 		strconv.Quote(name),
-		strconv.Quote(env["TE_CREDENTIAL_VAULT_SECRET_NAME"]),
-		strconv.Quote(env["TE_CREDENTIAL_VAULT_SECRET_KEY"]),
+		strconv.Quote(secretName),
+		strconv.Quote(secretKey),
 	)
 }
 
-func panoramaAssignmentAcceptanceConfig(name string, env map[string]string, operationIDs []string) string {
-	operations := make([]string, 0, len(operationIDs))
-	for _, operationID := range operationIDs {
-		operations = append(operations, operationID)
-	}
-	return fmt.Sprintf(`resource "thousandeyes_panorama_connector" "test" {
-  name   = %s
-  target = %s
-  authentication {
-    type  = "other-token"
-    token = %s
-  }
-}
-resource "thousandeyes_webhook_operation" "first" {
-  name     = %s
-  category = "alerts"
-  status   = "pending"
-  enabled  = false
-}
-resource "thousandeyes_webhook_operation" "second" {
-  name     = %s
-  category = "alerts"
-  status   = "pending"
-  enabled  = false
-}
-resource "thousandeyes_connector_assignment" "test" {
-  connector_type = "panorama"
-  connector_id   = thousandeyes_panorama_connector.test.id
-  operation_ids  = [%s]
-}`,
-		strconv.Quote(name),
-		strconv.Quote(env["TE_PANORAMA_TARGET"]),
-		strconv.Quote(env["TE_PANORAMA_TOKEN"]),
-		strconv.Quote(name+" webhook 1"),
-		strconv.Quote(name+" webhook 2"),
-		strings.Join(operations, ", "),
-	)
-}
-
-func credentialVaultAssignmentAcceptanceConfig(name string, env map[string]string, connectorReference string) string {
+func credentialVaultAssignmentAcceptanceConfig(name, connectorReference string) string {
 	connectorIDs := "[]"
 	if connectorReference != "" {
 		connectorIDs = "[" + connectorReference + "]"
 	}
-	connectorConfig := func(resourceName, connectorName string) string {
-		return fmt.Sprintf(`resource "thousandeyes_conjur_connector" "%s" {
-  name    = %s
-  target  = %s
-  account = %s
-  authentication {
-    host_id = %s
-    api_key = %s
-    type    = "basic"
-  }
-  confirm_disabled_objects = true
-}`,
-			resourceName,
-			strconv.Quote(connectorName),
-			strconv.Quote(env["TE_CONJUR_TARGET"]),
-			strconv.Quote(env["TE_CONJUR_ACCOUNT"]),
-			strconv.Quote(env["TE_CONJUR_HOST_ID"]),
-			strconv.Quote(env["TE_CONJUR_API_KEY"]),
-		)
-	}
-	return connectorConfig("primary", name+" Conjur primary") + "\n" +
-		connectorConfig("alternate", name+" Conjur alternate") + "\n" +
-		fmt.Sprintf(`resource "thousandeyes_credential_vault_operation" "test" {
-  name = %s
-  secrets {
-    name       = %s
-    secret_key = %s
-  }
-  confirm_disabled_objects = true
+	return conjurConnectorAcceptanceResourceConfig("primary", name+" Conjur primary") + "\n" +
+		conjurConnectorAcceptanceResourceConfig("alternate", name+" Conjur alternate") + "\n" +
+		credentialVaultOperationAcceptanceResourceConfig(
+			"test",
+			name,
+			acceptanceCredentialVaultSecretName,
+			acceptanceCredentialVaultSecretKey,
+		) + "\n" +
+		fmt.Sprintf(`resource "thousandeyes_operation_connector_assignment" "test" {
+ operation_type = "credential-vault"
+ operation_id   = thousandeyes_credential_vault_operation.test.id
+ connector_ids  = %s
+ confirm_disabled_objects = true
+}`, connectorIDs)
 }
-resource "thousandeyes_operation_connector_assignment" "test" {
-  operation_type = "credential-vault"
-  operation_id   = thousandeyes_credential_vault_operation.test.id
-  connector_ids  = %s
-  confirm_disabled_objects = true
-}`,
-			strconv.Quote(name),
-			strconv.Quote(env["TE_CREDENTIAL_VAULT_SECRET_NAME"]),
-			strconv.Quote(env["TE_CREDENTIAL_VAULT_SECRET_KEY"]),
-			connectorIDs,
-		)
+
+func conjurConnectorAssignmentAcceptanceConfig(name string, operationReferences []string) string {
+	return conjurConnectorAcceptanceResourceConfig("test", name+" Conjur") + "\n" +
+		credentialVaultOperationAcceptanceResourceConfig(
+			"primary",
+			name+" Credential Vault primary",
+			"primary",
+			"terraform/acceptance/primary",
+		) + "\n" +
+		credentialVaultOperationAcceptanceResourceConfig(
+			"alternate",
+			name+" Credential Vault alternate",
+			"alternate",
+			"terraform/acceptance/alternate",
+		) + "\n" +
+		fmt.Sprintf(`resource "thousandeyes_connector_assignment" "test" {
+ connector_type = "conjur"
+ connector_id   = thousandeyes_conjur_connector.test.id
+ operation_ids  = [%s]
+ confirm_disabled_objects = true
+}`, strings.Join(operationReferences, ", "))
 }
 
 func getPanoramaConnector(id string) (interface{}, error) {

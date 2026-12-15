@@ -57,10 +57,9 @@ var PanoramaConnectorSchema = map[string]*schema.Schema{
 					Sensitive:   true,
 				},
 				"key_ttl": {
-					Type:         schema.TypeInt,
-					Description:  "Lifetime in minutes for a generated Panorama API key.",
-					Optional:     true,
-					ValidateFunc: validation.IntAtLeast(1),
+					Type:        schema.TypeInt,
+					Description: "Lifetime in minutes for a generated Panorama API key; minimum 30.",
+					Optional:    true,
 				},
 				"token": {
 					Type:        schema.TypeString,

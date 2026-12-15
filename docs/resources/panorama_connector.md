@@ -51,7 +51,7 @@ Required:
 
 Optional:
 
-- `key_ttl` (Number) Lifetime in minutes for a generated Panorama API key.
+- `key_ttl` (Number) Lifetime in minutes for a generated Panorama API key; minimum 30.
 - `password` (String, Sensitive) Panorama password used to generate an API key.
 - `token` (String, Sensitive) An existing Panorama API key.
 - `username` (String) Panorama username used to generate an API key.

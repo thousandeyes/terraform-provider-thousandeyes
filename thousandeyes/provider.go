@@ -113,12 +113,15 @@ func providerConfigureWithContext(_ context.Context, d *schema.ResourceData) (in
 	ctx := context.WithValue(context.Background(), accountGroupIdKey, d.Get("account_group_id").(string))
 
 	configuration := &client.Configuration{
-		AuthToken:  d.Get("token").(string),
-		Debug:      d.Get("api_sdk_logs_enabled").(bool),
-		UserAgent:  "ThousandEyes Terraform Provider",
-		ServerURL:  d.Get("api_endpoint").(string),
-		HTTPClient: &http.Client{Timeout: time.Second * time.Duration(d.Get("timeout").(int))},
-		Context:    ctx,
+		AuthToken: d.Get("token").(string),
+		Debug:     d.Get("api_sdk_logs_enabled").(bool),
+		UserAgent: "ThousandEyes Terraform Provider",
+		ServerURL: d.Get("api_endpoint").(string),
+		HTTPClient: &http.Client{
+			Timeout:   time.Second * time.Duration(d.Get("timeout").(int)),
+			Transport: panoramaConnectorAuthResponseTransport{base: http.DefaultTransport},
+		},
+		Context: ctx,
 	}
 
 	apiClient := client.NewAPIClient(configuration)

@@ -90,6 +90,37 @@ func resourceCredentialVaultOperationDelete(d *schema.ResourceData, m interface{
 
 func buildCredentialVaultOperationRequest(d *schema.ResourceData) *connectors.CredentialVaultOperation {
 	rawSecrets := d.Get("secrets").([]interface{})
+	priorSecrets, _ := d.GetChange("secrets")
+	priorSecretList, _ := priorSecrets.([]interface{})
+	secrets := buildCredentialVaultSecrets(rawSecrets, priorSecretList)
+	operationType := connectors.OperationType("credential-vault")
+	return &connectors.CredentialVaultOperation{
+		Name:    d.Get("name").(string),
+		Secrets: secrets,
+		Type:    &operationType,
+	}
+}
+
+type credentialVaultSecretIdentity struct {
+	name      string
+	secretKey string
+}
+
+func buildCredentialVaultSecrets(rawSecrets, priorSecrets []interface{}) []connectors.CredentialVaultSecret {
+	idsByIdentity := make(map[credentialVaultSecretIdentity][]string, len(priorSecrets))
+	for _, rawSecret := range priorSecrets {
+		secret := rawSecret.(map[string]interface{})
+		id, _ := secret["id"].(string)
+		if id == "" {
+			continue
+		}
+		identity := credentialVaultSecretIdentity{
+			name:      secret["name"].(string),
+			secretKey: secret["secret_key"].(string),
+		}
+		idsByIdentity[identity] = append(idsByIdentity[identity], id)
+	}
+
 	secrets := make([]connectors.CredentialVaultSecret, 0, len(rawSecrets))
 	for _, rawSecret := range rawSecrets {
 		secret := rawSecret.(map[string]interface{})
@@ -97,15 +128,18 @@ func buildCredentialVaultOperationRequest(d *schema.ResourceData) *connectors.Cr
 			Name:      secret["name"].(string),
 			SecretKey: secret["secret_key"].(string),
 		}
-		if id, ok := secret["id"].(string); ok && id != "" {
+		identity := credentialVaultSecretIdentity{
+			name:      expanded.Name,
+			secretKey: expanded.SecretKey,
+		}
+		if ids := idsByIdentity[identity]; len(ids) > 0 {
+			id := ids[0]
 			expanded.Id = &id
+			idsByIdentity[identity] = ids[1:]
 		}
 		secrets = append(secrets, expanded)
 	}
-	return &connectors.CredentialVaultOperation{
-		Name:    d.Get("name").(string),
-		Secrets: secrets,
-	}
+	return secrets
 }
 
 func setCredentialVaultOperationResourceData(d *schema.ResourceData, operation *connectors.CredentialVaultOperation) error {
