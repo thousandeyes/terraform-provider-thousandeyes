@@ -239,14 +239,6 @@ func lookupAccountGroupQuotaAssignment(apiClient *client.APIClient, quotas *usag
 	return assignment, true, nil
 }
 
-func findAccountGroupQuotaAssignment(quotas *usage.Quotas, orgID, accountGroupID string) (usage.AccountGroupQuota, bool) {
-	assignment, orgVerified, found, err := matchAccountGroupQuotaAssignment(quotas, orgID, accountGroupID)
-	if err != nil || !found || !orgVerified {
-		return usage.AccountGroupQuota{}, false
-	}
-	return assignment, true
-}
-
 func matchAccountGroupQuotaAssignment(quotas *usage.Quotas, orgID, accountGroupID string) (usage.AccountGroupQuota, bool, bool, error) {
 	if quotas == nil {
 		return usage.AccountGroupQuota{}, false, false, nil

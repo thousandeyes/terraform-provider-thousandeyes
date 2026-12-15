@@ -41,6 +41,14 @@ func TestAccountGroupQuotaID(t *testing.T) {
 	}
 }
 
+func findAccountGroupQuotaAssignment(quotas *usage.Quotas, orgID, accountGroupID string) (usage.AccountGroupQuota, bool) {
+	assignment, orgVerified, found, err := matchAccountGroupQuotaAssignment(quotas, orgID, accountGroupID)
+	if err != nil || !found || !orgVerified {
+		return usage.AccountGroupQuota{}, false
+	}
+	return assignment, true
+}
+
 func TestFindAccountGroupQuotaAssignmentScopesToOrganization(t *testing.T) {
 	orgA := "org-a"
 	orgB := "org-b"
