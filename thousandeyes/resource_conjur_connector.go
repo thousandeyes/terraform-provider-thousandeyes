@@ -11,6 +11,8 @@ import (
 	"github.com/thousandeyes/thousandeyes-sdk-go/v4/connectors"
 )
 
+const conjurConnectorType = connectors.ConnectorType("conjur")
+
 func resourceConjurConnector() *schema.Resource {
 	return &schema.Resource{
 		Schema:      schemas.ConjurConnectorSchema,
@@ -95,7 +97,7 @@ func buildConjurConnectorRequest(d *schema.ResourceData) *connectors.ConjurConne
 	authType := authMap["type"].(string)
 
 	return &connectors.ConjurConnector{
-		Type:    connectors.CONNECTORTYPE_GENERIC,
+		Type:    conjurConnectorType,
 		Name:    d.Get("name").(string),
 		Target:  d.Get("target").(string),
 		Account: d.Get("account").(string),
@@ -111,6 +113,12 @@ func setConjurConnectorResourceData(d *schema.ResourceData, connector *connector
 	if connector == nil {
 		return fmt.Errorf("Conjur connector response is nil")
 	}
+	priorList, _ := d.Get("authentication").([]interface{})
+	prior := map[string]interface{}{}
+	if len(priorList) > 0 {
+		prior, _ = priorList[0].(map[string]interface{})
+	}
+
 	if err := d.Set("name", connector.Name); err != nil {
 		return err
 	}
@@ -120,7 +128,8 @@ func setConjurConnectorResourceData(d *schema.ResourceData, connector *connector
 	if err := d.Set("account", connector.Account); err != nil {
 		return err
 	}
-	if err := d.Set("type", string(connector.Type)); err != nil {
+	// SDK v4.1.1 decodes "conjur" as "unknown" because its generated enum is outdated.
+	if err := d.Set("type", string(conjurConnectorType)); err != nil {
 		return err
 	}
 	if connector.LastModifiedDate != nil {
@@ -131,10 +140,11 @@ func setConjurConnectorResourceData(d *schema.ResourceData, connector *connector
 		return err
 	}
 
-	priorList, _ := d.Get("authentication").([]interface{})
-	prior := map[string]interface{}{}
-	if len(priorList) > 0 {
-		prior, _ = priorList[0].(map[string]interface{})
+	hostID := connector.Authentication.HostId
+	if shouldFallbackAuthField(hostID) {
+		if value, ok := prior["host_id"].(string); ok && value != "" {
+			hostID = value
+		}
 	}
 	apiKey := connector.Authentication.ApiKey
 	if shouldFallbackAuthField(apiKey) {
@@ -143,7 +153,7 @@ func setConjurConnectorResourceData(d *schema.ResourceData, connector *connector
 		}
 	}
 	authMap := map[string]interface{}{
-		"host_id": connector.Authentication.HostId,
+		"host_id": hostID,
 		"api_key": apiKey,
 		"type":    string(connector.Authentication.Type),
 	}

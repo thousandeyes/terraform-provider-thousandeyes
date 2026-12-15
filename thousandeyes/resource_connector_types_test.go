@@ -77,7 +77,6 @@ func TestConjurConnectorRequestAndResponseMapping(t *testing.T) {
 		"authentication": []interface{}{map[string]interface{}{
 			"host_id": "host/terraform",
 			"api_key": "configured-key",
-			"type":    "basic",
 		}},
 	})
 
@@ -89,29 +88,35 @@ func TestConjurConnectorRequestAndResponseMapping(t *testing.T) {
 	if err := json.Unmarshal(request, &got); err != nil {
 		t.Fatalf("unmarshal request: %v", err)
 	}
-	if got["type"] != "generic" || got["account"] != "team" || got["name"] != "Conjur test" {
+	if got["type"] != "conjur" || got["account"] != "team" || got["name"] != "Conjur test" {
 		t.Fatalf("unexpected Conjur request: %#v", got)
 	}
 	auth, ok := got["authentication"].(map[string]interface{})
-	if !ok || auth["hostId"] != "host/terraform" || auth["apiKey"] != "configured-key" || auth["type"] != "basic" {
+	if !ok || auth["hostId"] != "host/terraform" || auth["apiKey"] != "configured-key" || auth["type"] != "conjur-host" {
 		t.Fatalf("unexpected Conjur authentication request: %#v", got["authentication"])
 	}
 
 	response := &connectors.ConjurConnector{
-		Type:    connectors.CONNECTORTYPE_GENERIC,
+		Type:    connectors.CONNECTORTYPE_UNKNOWN,
 		Name:    "Conjur test",
 		Target:  "https://conjur.example.com",
 		Account: "team",
 		Authentication: connectors.ConjurHostAuthentication{
-			HostId: "host/terraform",
+			HostId: "*****",
 			ApiKey: "*****",
-			Type:   connectors.AuthenticationType("basic"),
+			Type:   connectors.AuthenticationType("conjur-host"),
 		},
 	}
 	if err := setConjurConnectorResourceData(d, response); err != nil {
 		t.Fatalf("set response data: %v", err)
 	}
+	if gotType := d.Get("type"); gotType != "conjur" {
+		t.Fatalf("connector type = %q, want %q", gotType, "conjur")
+	}
 	authState := d.Get("authentication").([]interface{})[0].(map[string]interface{})
+	if authState["host_id"] != "host/terraform" {
+		t.Fatalf("masked host ID was not preserved: %#v", authState)
+	}
 	if authState["api_key"] != "configured-key" {
 		t.Fatalf("masked API key was not preserved: %#v", authState)
 	}
@@ -169,7 +174,7 @@ func TestCredentialVaultOperationRequestAndResponseMapping(t *testing.T) {
 	}
 }
 
-func TestBuildCredentialVaultSecretsMatchesIDsByMappingIdentity(t *testing.T) {
+func TestBuildCredentialVaultSecretsMatchesIDsByMappingName(t *testing.T) {
 	first := map[string]interface{}{"id": "id-first", "name": "first", "secret_key": "team/first"}
 	second := map[string]interface{}{"id": "id-second", "name": "second", "secret_key": "team/second"}
 	third := map[string]interface{}{"id": "id-third", "name": "third", "secret_key": "team/third"}
@@ -191,6 +196,16 @@ func TestBuildCredentialVaultSecretsMatchesIDsByMappingIdentity(t *testing.T) {
 			prior:   []interface{}{first, second, third},
 			planned: []interface{}{third, first, second},
 			wantIDs: []string{"id-third", "id-first", "id-second"},
+		},
+		{
+			name: "changing secret key",
+			prior: []interface{}{map[string]interface{}{
+				"id": "id-username", "name": "username", "secret_key": "team/app/old-username",
+			}},
+			planned: []interface{}{map[string]interface{}{
+				"name": "username", "secret_key": "team/app/new-username",
+			}},
+			wantIDs: []string{"id-username"},
 		},
 	}
 

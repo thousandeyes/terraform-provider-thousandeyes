@@ -89,6 +89,7 @@ func TestAccConjurConnectorCRUD(t *testing.T) {
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr(resourceName, "name", name),
 					resource.TestCheckResourceAttr(resourceName, "account", acceptanceConjurAccount),
+					resource.TestCheckResourceAttr(resourceName, "type", "conjur"),
 					resource.TestCheckResourceAttrSet(resourceName, "id"),
 				),
 			},
@@ -114,6 +115,7 @@ func TestAccCredentialVaultOperationCRUD(t *testing.T) {
 	requireConnectorAcceptance(t)
 	resourceName := "thousandeyes_credential_vault_operation.test"
 	name := fmt.Sprintf("Terraform Credential Vault %d", time.Now().UnixNano())
+	updatedSecretKey := acceptanceCredentialVaultSecretKey + "-updated"
 	secretMappingID := ""
 	checkSecretMappingID := func(s *terraform.State) error {
 		resourceState, ok := s.RootModule().Resources[resourceName]
@@ -159,14 +161,26 @@ func TestAccCredentialVaultOperationCRUD(t *testing.T) {
 				ExpectNonEmptyPlan: false,
 			},
 			{
-				Config: credentialVaultAcceptanceConfig(name + " updated"),
+				Config: credentialVaultAcceptanceConfigWithSecretKey(name, updatedSecretKey),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "secrets.0.secret_key", updatedSecretKey),
+					checkSecretMappingID,
+				),
+			},
+			{
+				Config:             credentialVaultAcceptanceConfigWithSecretKey(name, updatedSecretKey),
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: false,
+			},
+			{
+				Config: credentialVaultAcceptanceConfigWithSecretKey(name+" updated", updatedSecretKey),
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr(resourceName, "name", name+" updated"),
 					checkSecretMappingID,
 				),
 			},
 			{
-				Config:             credentialVaultAcceptanceConfig(name + " updated"),
+				Config:             credentialVaultAcceptanceConfigWithSecretKey(name+" updated", updatedSecretKey),
 				PlanOnly:           true,
 				ExpectNonEmptyPlan: false,
 			},
@@ -176,7 +190,7 @@ func TestAccCredentialVaultOperationCRUD(t *testing.T) {
 
 func TestAccCredentialVaultOperationConnectorAssignments(t *testing.T) {
 	requireConnectorAcceptance(t)
-	name := fmt.Sprintf("Terraform Credential Vault assignment %d", time.Now().UnixNano())
+	name := fmt.Sprintf("CV assignment %09d", time.Now().UnixNano()%1_000_000_000)
 
 	resource.Test(t, resource.TestCase{
 		PreCheck:          func() { testAccPreCheck(t) },
@@ -229,7 +243,7 @@ func TestAccCredentialVaultOperationConnectorAssignments(t *testing.T) {
 
 func TestAccConjurConnectorCredentialVaultAssignments(t *testing.T) {
 	requireConnectorAcceptance(t)
-	name := fmt.Sprintf("Terraform Conjur connector assignment %d", time.Now().UnixNano())
+	name := fmt.Sprintf("Conjur assignment %09d", time.Now().UnixNano()%1_000_000_000)
 	assignmentName := "thousandeyes_connector_assignment.test"
 
 	resource.Test(t, resource.TestCase{
@@ -329,7 +343,7 @@ func conjurConnectorAcceptanceResourceConfig(resourceName, name string) string {
   authentication {
     host_id = %s
     api_key = %s
-    type    = "basic"
+    type    = "conjur-host"
   }
   confirm_disabled_objects = true
 }`,
@@ -343,11 +357,15 @@ func conjurConnectorAcceptanceResourceConfig(resourceName, name string) string {
 }
 
 func credentialVaultAcceptanceConfig(name string) string {
+	return credentialVaultAcceptanceConfigWithSecretKey(name, acceptanceCredentialVaultSecretKey)
+}
+
+func credentialVaultAcceptanceConfigWithSecretKey(name, secretKey string) string {
 	return credentialVaultOperationAcceptanceResourceConfig(
 		"test",
 		name,
 		acceptanceCredentialVaultSecretName,
-		acceptanceCredentialVaultSecretKey,
+		secretKey,
 	)
 }
 

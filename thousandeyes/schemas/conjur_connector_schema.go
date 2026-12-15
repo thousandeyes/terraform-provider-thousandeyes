@@ -58,9 +58,8 @@ var ConjurConnectorSchema = map[string]*schema.Schema{
 					Type:        schema.TypeString,
 					Description: "The authentication type used by the Conjur API.",
 					Optional:    true,
-					Default:     "basic",
+					Default:     "conjur-host",
 					ValidateFunc: validation.StringInSlice([]string{
-						"basic",
 						"conjur-host",
 					}, false),
 				},

@@ -11,6 +11,6 @@ resource "thousandeyes_conjur_connector" "example" {
   authentication {
     host_id = "host/terraform"
     api_key = var.conjur_api_key
-    type    = "basic"
+    type    = "conjur-host"
   }
 }

@@ -101,24 +101,16 @@ func buildCredentialVaultOperationRequest(d *schema.ResourceData) *connectors.Cr
 	}
 }
 
-type credentialVaultSecretIdentity struct {
-	name      string
-	secretKey string
-}
-
 func buildCredentialVaultSecrets(rawSecrets, priorSecrets []interface{}) []connectors.CredentialVaultSecret {
-	idsByIdentity := make(map[credentialVaultSecretIdentity][]string, len(priorSecrets))
+	idsByName := make(map[string][]string, len(priorSecrets))
 	for _, rawSecret := range priorSecrets {
 		secret := rawSecret.(map[string]interface{})
 		id, _ := secret["id"].(string)
 		if id == "" {
 			continue
 		}
-		identity := credentialVaultSecretIdentity{
-			name:      secret["name"].(string),
-			secretKey: secret["secret_key"].(string),
-		}
-		idsByIdentity[identity] = append(idsByIdentity[identity], id)
+		name := secret["name"].(string)
+		idsByName[name] = append(idsByName[name], id)
 	}
 
 	secrets := make([]connectors.CredentialVaultSecret, 0, len(rawSecrets))
@@ -128,14 +120,10 @@ func buildCredentialVaultSecrets(rawSecrets, priorSecrets []interface{}) []conne
 			Name:      secret["name"].(string),
 			SecretKey: secret["secret_key"].(string),
 		}
-		identity := credentialVaultSecretIdentity{
-			name:      expanded.Name,
-			secretKey: expanded.SecretKey,
-		}
-		if ids := idsByIdentity[identity]; len(ids) > 0 {
+		if ids := idsByName[expanded.Name]; len(ids) > 0 {
 			id := ids[0]
 			expanded.Id = &id
-			idsByIdentity[identity] = ids[1:]
+			idsByName[expanded.Name] = ids[1:]
 		}
 		secrets = append(secrets, expanded)
 	}
