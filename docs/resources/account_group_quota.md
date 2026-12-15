@@ -2,6 +2,7 @@
 page_title: "thousandeyes_account_group_quota Resource - terraform-provider-thousandeyes"
 subcategory: ""
 description: |-
+  Manages a quota assignment for one account group within an organization.
 ---
 
 # thousandeyes_account_group_quota (Resource)
@@ -10,7 +11,7 @@ Manages a quota assignment for one account group within an organization. The res
 
 The API token must have the `Edit organization and account group quotas` management permission. The `GET /quotas` operation used to refresh state also requires this permission. A token without the permission will receive an actionable insufficient-permissions error.
 
-`GET /quotas` may omit `organizationQuota` or `orgId`. In that case the provider verifies the exact account group and organization with `GET /account-groups` (list account groups). That call requires permission to list account groups. If the list cannot confirm the group and organization, the provider falls back to `GET /account-groups/{id}`, which must also be allowed. Create and update perform this verification before assigning a quota so a write cannot succeed and then fail during refresh. If ownership cannot be verified, the provider returns an error and leaves existing Terraform state unchanged.
+`GET /quotas` may omit `organizationQuota` or `orgId`. When that response includes the organization ID, create and update assign without calling the Account Groups API. When it omits `organizationQuota` or `orgId`, the provider verifies the exact account group and organization with `GET /account-groups` (list account groups) before assigning, so a write cannot succeed and then fail during refresh. That call requires permission to list account groups. If the list cannot confirm the group and organization, the provider falls back to `GET /account-groups/{id}`, which requires the `View all account groups settings` permission. If ownership cannot be verified, the provider returns an error and leaves existing Terraform state unchanged.
 
 ## Example Usage
 

@@ -13,24 +13,30 @@ import (
 	"github.com/thousandeyes/thousandeyes-sdk-go/v4/usage"
 )
 
-// Fixture values from acceptance_resources/account_group_quota/{basic,update}.tf.
+// Default fixture values from acceptance_resources/account_group_quota/{basic,update}.tf.
+// Live tests raise these when the account group's current assignment or usage is higher,
+// because the API rejects a quota below units already consumed.
 const (
 	testAccAccountGroupQuotaCreateValue int64 = 100
 	testAccAccountGroupQuotaUpdateValue int64 = 150
 	testAccAccountGroupQuotaDriftValue  int64 = 200
 )
 
+type testAccAccountGroupQuotaValues struct {
+	create int64
+	update int64
+	drift  int64
+}
+
 func TestAccThousandEyesAccountGroupQuota(t *testing.T) {
 	testAccRequireQuotaAcceptance(t)
 	orgID, aid := testAccAccountGroupQuotaIDs(t)
 	testAccPreCheck(t)
-	testAccVerifyAccountGroupOrganization(t, orgID, aid)
-	snapshot := testAccProtectAccountGroupQuotas(t, orgID, aid)
-	testAccRequirePreprovisionedQuota(t, snapshot, aid, testAccAccountGroupQuotaDriftValue)
+	_, values := testAccPrepareAccountGroupQuota(t, orgID, aid, true)
 
 	var primaryID string
-	basic := testAccAccountGroupQuotaConfig("acceptance_resources/account_group_quota/basic.tf")
-	updated := testAccAccountGroupQuotaConfig("acceptance_resources/account_group_quota/update.tf")
+	basic := testAccAccountGroupQuotaConfigWithValue("acceptance_resources/account_group_quota/basic.tf", values.create)
+	updated := testAccAccountGroupQuotaConfigWithValue("acceptance_resources/account_group_quota/update.tf", values.update)
 	removed := testAccAccountGroupQuotaConfig("acceptance_resources/account_group_quota/remove_primary.tf")
 
 	resource.Test(t, resource.TestCase{
@@ -44,22 +50,22 @@ func TestAccThousandEyesAccountGroupQuota(t *testing.T) {
 					testAccCheckResourceExistsAndStoreID("thousandeyes_account_group_quota.primary", &primaryID),
 					resource.TestCheckResourceAttr("thousandeyes_account_group_quota.primary", "organization_id", orgID),
 					resource.TestCheckResourceAttr("thousandeyes_account_group_quota.primary", "account_group_id", aid),
-					resource.TestCheckResourceAttr("thousandeyes_account_group_quota.primary", "value", strconv.FormatInt(testAccAccountGroupQuotaCreateValue, 10)),
-					testAccCheckAccountGroupQuotaValue(orgID, aid, testAccAccountGroupQuotaCreateValue),
+					resource.TestCheckResourceAttr("thousandeyes_account_group_quota.primary", "value", strconv.FormatInt(values.create, 10)),
+					testAccCheckAccountGroupQuotaValue(orgID, aid, values.create),
 				),
 			},
 			{
 				RefreshState: true,
 				Check: resource.ComposeTestCheckFunc(
-					resource.TestCheckResourceAttr("thousandeyes_account_group_quota.primary", "value", strconv.FormatInt(testAccAccountGroupQuotaCreateValue, 10)),
+					resource.TestCheckResourceAttr("thousandeyes_account_group_quota.primary", "value", strconv.FormatInt(values.create, 10)),
 				),
 			},
 			{
 				Config: updated,
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckDependentResourceHasCorrectID("thousandeyes_account_group_quota.primary", "id", &primaryID),
-					resource.TestCheckResourceAttr("thousandeyes_account_group_quota.primary", "value", strconv.FormatInt(testAccAccountGroupQuotaUpdateValue, 10)),
-					testAccCheckAccountGroupQuotaValue(orgID, aid, testAccAccountGroupQuotaUpdateValue),
+					resource.TestCheckResourceAttr("thousandeyes_account_group_quota.primary", "value", strconv.FormatInt(values.update, 10)),
+					testAccCheckAccountGroupQuotaValue(orgID, aid, values.update),
 				),
 			},
 			{
@@ -82,10 +88,8 @@ func TestAccThousandEyesAccountGroupQuotaDrift(t *testing.T) {
 	testAccRequireQuotaAcceptance(t)
 	orgID, aid := testAccAccountGroupQuotaIDs(t)
 	testAccPreCheck(t)
-	testAccVerifyAccountGroupOrganization(t, orgID, aid)
-	snapshot := testAccProtectAccountGroupQuotas(t, orgID, aid)
-	testAccRequirePreprovisionedQuota(t, snapshot, aid, testAccAccountGroupQuotaDriftValue)
-	config := testAccAccountGroupQuotaConfig("acceptance_resources/account_group_quota/basic.tf")
+	_, values := testAccPrepareAccountGroupQuota(t, orgID, aid, true)
+	config := testAccAccountGroupQuotaConfigWithValue("acceptance_resources/account_group_quota/basic.tf", values.create)
 
 	resource.Test(t, resource.TestCase{
 		PreCheck:          func() { testAccPreCheck(t) },
@@ -97,7 +101,7 @@ func TestAccThousandEyesAccountGroupQuotaDrift(t *testing.T) {
 			},
 			{
 				PreConfig: func() {
-					if err := assignAccountGroupQuota(testClient, orgID, aid, testAccAccountGroupQuotaDriftValue); err != nil {
+					if err := assignAccountGroupQuota(testClient, orgID, aid, values.drift); err != nil {
 						t.Fatalf("failed to introduce quota drift: %v", err)
 					}
 				},
@@ -125,14 +129,17 @@ func TestAccThousandEyesAccountGroupQuotaInsufficientPermissions(t *testing.T) {
 	resource.Test(t, resource.TestCase{
 		PreCheck: func() {
 			testAccPreCheck(t)
-			testAccProtectAccountGroupQuotas(t, orgID, aid)
+			testAccPrepareAccountGroupQuota(t, orgID, aid, false)
 			t.Setenv("TE_TOKEN", token)
 		},
 		ProviderFactories: providerFactories,
 		Steps: []resource.TestStep{
 			{
-				Config:      config,
-				ExpectError: regexp.MustCompile("insufficient permissions.*Edit organization and account group quotas"),
+				Config: config,
+				// Create reads GET /quotas first. A token without quota-edit usually 403s
+				// there with the quota-edit message. If GET /quotas omits orgId, create
+				// falls back to the Account Groups API and the error names that permission.
+				ExpectError: regexp.MustCompile("insufficient permissions"),
 			},
 		},
 	})
@@ -177,14 +184,69 @@ func testAccAccountGroupQuotaConfig(path string) string {
 	return config
 }
 
-type accountGroupQuotaSnapshot struct {
-	orgID       string
-	orgQuota    usage.Quota
-	hasOrgQuota bool
-	values      map[string]*int64
+func testAccAccountGroupQuotaConfigWithValue(path string, value int64) string {
+	config := testAccAccountGroupQuotaConfig(path)
+	return regexp.MustCompile(`(?m)^\s*value\s*=\s*\d+\s*$`).ReplaceAllString(config, fmt.Sprintf("  value            = %d", value))
 }
 
-func testAccProtectAccountGroupQuotas(t *testing.T, orgID string, accountGroupIDs ...string) *accountGroupQuotaSnapshot {
+type accountGroupQuotaSnapshot struct {
+	orgID       string
+	aid         string
+	orgQuota    usage.Quota
+	hasOrgQuota bool
+	original    *int64
+	armed       bool
+}
+
+func testAccPrepareAccountGroupQuota(t *testing.T, orgID, aid string, requireCapacity bool) (*accountGroupQuotaSnapshot, testAccAccountGroupQuotaValues) {
+	t.Helper()
+	testAccVerifyAccountGroupOrganization(t, orgID, aid)
+	snapshot := testAccSnapshotAccountGroupQuota(t, orgID, aid)
+	values := testAccChooseAccountGroupQuotaValues(t, snapshot, aid)
+	if requireCapacity {
+		testAccRequirePreprovisionedQuota(t, snapshot, aid, values.drift)
+	}
+	snapshot.armCleanup(t)
+	return snapshot, values
+}
+
+func testAccChooseAccountGroupQuotaValues(t *testing.T, snapshot *accountGroupQuotaSnapshot, aid string) testAccAccountGroupQuotaValues {
+	t.Helper()
+	create := testAccAccountGroupQuotaCreateValue
+	if snapshot != nil && snapshot.original != nil && *snapshot.original > create {
+		create = *snapshot.original
+	}
+	if used := testAccAccountGroupCloudUnitsUsed(t, aid); used > create {
+		create = used
+	}
+	return testAccAccountGroupQuotaValues{
+		create: create,
+		update: create + (testAccAccountGroupQuotaUpdateValue - testAccAccountGroupQuotaCreateValue),
+		drift:  create + (testAccAccountGroupQuotaDriftValue - testAccAccountGroupQuotaCreateValue),
+	}
+}
+
+func testAccAccountGroupCloudUnitsUsed(t *testing.T, aid string) int64 {
+	t.Helper()
+	if testClient == nil || aid == "" {
+		return 0
+	}
+	resp, _, err := (*usage.UsageAPIService)(&testClient.Common).GetUsage().Aid(aid).Execute()
+	if err != nil || resp == nil || !resp.HasUsage() {
+		return 0
+	}
+	details := resp.GetUsage()
+	var floor int64
+	if details.HasCloudUnitsUsed() && details.GetCloudUnitsUsed() > floor {
+		floor = details.GetCloudUnitsUsed()
+	}
+	if details.HasCloudUnitsProjected() && details.GetCloudUnitsProjected() > floor {
+		floor = details.GetCloudUnitsProjected()
+	}
+	return floor
+}
+
+func testAccSnapshotAccountGroupQuota(t *testing.T, orgID, aid string) *accountGroupQuotaSnapshot {
 	t.Helper()
 	if testClient == nil {
 		t.Fatal("test client is not configured")
@@ -195,50 +257,89 @@ func testAccProtectAccountGroupQuotas(t *testing.T, orgID string, accountGroupID
 	}
 
 	snapshot := &accountGroupQuotaSnapshot{
-		orgID:  orgID,
-		values: make(map[string]*int64, len(accountGroupIDs)),
+		orgID: orgID,
+		aid:   aid,
 	}
 	if quota, ok := findOrganizationQuota(resp, orgID); ok {
 		snapshot.orgQuota = quota
 		snapshot.hasOrgQuota = true
 	}
-	for _, accountGroupID := range accountGroupIDs {
-		if accountGroupID == "" {
-			continue
-		}
-		assignment, found, lookupErr := lookupAccountGroupQuotaAssignment(testClient, resp, orgID, accountGroupID)
-		if lookupErr != nil {
-			t.Fatalf("failed to snapshot quota for account group %s: %v", accountGroupID, lookupErr)
-		}
-		if found && assignment.HasValue() {
-			value := assignment.GetValue()
-			snapshot.values[accountGroupID] = &value
-			continue
-		}
-		snapshot.values[accountGroupID] = nil
+	assignment, found, lookupErr := lookupAccountGroupQuotaAssignment(testClient, resp, orgID, aid)
+	if lookupErr != nil {
+		t.Fatalf("failed to snapshot quota for account group %s: %v", aid, lookupErr)
 	}
-	t.Cleanup(func() {
-		snapshot.restore(t)
-	})
+	if found && !assignment.HasValue() {
+		t.Fatalf("quota assignment for organization %s and account group %s exists but has no value; refusing to treat it as absent", orgID, aid)
+	}
+	if found {
+		value := assignment.GetValue()
+		snapshot.original = &value
+	}
 	return snapshot
+}
+
+func (s *accountGroupQuotaSnapshot) armCleanup(t *testing.T) {
+	t.Helper()
+	if s == nil {
+		return
+	}
+	s.armed = true
+	t.Cleanup(func() {
+		s.restore(t)
+	})
 }
 
 func (s *accountGroupQuotaSnapshot) restore(t *testing.T) {
 	t.Helper()
-	if s == nil || testClient == nil {
+	if s == nil || !s.armed || testClient == nil {
 		return
 	}
-	for accountGroupID, value := range s.values {
-		if value == nil {
-			if err := unassignAccountGroupQuota(testClient, s.orgID, accountGroupID); err != nil {
-				t.Errorf("failed to restore absent quota for account group %s: %v", accountGroupID, err)
-			}
-			continue
-		}
-		if err := assignAccountGroupQuota(testClient, s.orgID, accountGroupID, *value); err != nil {
-			t.Errorf("failed to restore quota %d for account group %s: %v", *value, accountGroupID, err)
-		}
+	current, found, err := readAccountGroupQuotaAssignment(s.orgID, s.aid)
+	if err != nil {
+		t.Errorf("failed to read quota for account group %s before restore: %v", s.aid, err)
+		return
 	}
+	if accountGroupQuotaMatchesSnapshot(found, current, s.original) {
+		return
+	}
+	if s.original == nil {
+		if err := unassignAccountGroupQuota(testClient, s.orgID, s.aid); err != nil {
+			t.Errorf("failed to restore absent quota for account group %s: %v", s.aid, err)
+		}
+		return
+	}
+	if err := assignAccountGroupQuota(testClient, s.orgID, s.aid, *s.original); err != nil {
+		t.Errorf("failed to restore quota %d for account group %s: %v", *s.original, s.aid, err)
+	}
+}
+
+func readAccountGroupQuotaAssignment(orgID, aid string) (*int64, bool, error) {
+	resp, _, err := quotasAPI(testClient).GetQuotas().Execute()
+	if err != nil {
+		return nil, false, err
+	}
+	assignment, found, lookupErr := lookupAccountGroupQuotaAssignment(testClient, resp, orgID, aid)
+	if lookupErr != nil {
+		return nil, false, lookupErr
+	}
+	if !found {
+		return nil, false, nil
+	}
+	if !assignment.HasValue() {
+		return nil, true, nil
+	}
+	value := assignment.GetValue()
+	return &value, true, nil
+}
+
+func accountGroupQuotaMatchesSnapshot(found bool, current *int64, original *int64) bool {
+	if !found {
+		return original == nil
+	}
+	if original == nil || current == nil {
+		return false
+	}
+	return *current == *original
 }
 
 func testAccRequirePreprovisionedQuota(t *testing.T, snapshot *accountGroupQuotaSnapshot, aid string, needed int64) {

@@ -40,6 +40,27 @@ func TestAccountGroupQuotaID(t *testing.T) {
 	}
 }
 
+func TestOrganizationQuotaIDKnown(t *testing.T) {
+	orgA := "org-a"
+	quotas := &usage.Quotas{
+		Quotas: []usage.Quota{
+			{OrganizationQuota: &usage.OrganizationQuota{OrgId: &orgA}},
+		},
+	}
+	if !organizationQuotaIDKnown(quotas, orgA) {
+		t.Fatal("expected organization ID org-a to be known")
+	}
+	if organizationQuotaIDKnown(quotas, "org-b") {
+		t.Fatal("expected organization ID org-b not to be known")
+	}
+	if organizationQuotaIDKnown(&usage.Quotas{Quotas: []usage.Quota{{}}}, orgA) {
+		t.Fatal("expected no match when GET /quotas omits orgId")
+	}
+	if organizationQuotaIDKnown(nil, orgA) {
+		t.Fatal("expected no match for a nil quotas response")
+	}
+}
+
 func TestAccountGroupQuotaOrganizationMatches(t *testing.T) {
 	orgID := "123"
 	quota := usage.Quota{
@@ -480,10 +501,58 @@ func TestResourceAccountGroupQuotaReadMatchesOmittedOrganizationIDFromDetail(t *
 	}
 }
 
+func TestAccAccountGroupQuotaValuesUsesFixtureDefaults(t *testing.T) {
+	values := testAccChooseAccountGroupQuotaValues(t, &accountGroupQuotaSnapshot{}, "")
+	if values.create != 100 || values.update != 150 || values.drift != 200 {
+		t.Fatalf("values = %+v, want 100/150/200", values)
+	}
+}
+
+func TestAccAccountGroupQuotaValuesUsesAssignmentFloor(t *testing.T) {
+	original := int64(12000)
+	values := testAccChooseAccountGroupQuotaValues(t, &accountGroupQuotaSnapshot{original: &original}, "")
+	if values.create != 12000 || values.update != 12050 || values.drift != 12100 {
+		t.Fatalf("values = %+v, want 12000/12050/12100", values)
+	}
+}
+
+func TestAccAccountGroupQuotaConfigWithValueReplacesFixture(t *testing.T) {
+	got := testAccAccountGroupQuotaConfigWithValue("acceptance_resources/account_group_quota/basic.tf", 12000)
+	if !strings.Contains(got, "value            = 12000") {
+		t.Fatalf("config did not substitute value:\n%s", got)
+	}
+	if strings.Contains(got, "value            = 100") {
+		t.Fatalf("config still contains fixture value 100:\n%s", got)
+	}
+}
+
+func TestAccountGroupQuotaMatchesSnapshot(t *testing.T) {
+	value := int64(100)
+	other := int64(150)
+	if !accountGroupQuotaMatchesSnapshot(false, nil, nil) {
+		t.Fatal("expected no cleanup write when the assignment is still absent")
+	}
+	if accountGroupQuotaMatchesSnapshot(true, &value, nil) {
+		t.Fatal("expected a restore when the test created an assignment")
+	}
+	if accountGroupQuotaMatchesSnapshot(false, nil, &value) {
+		t.Fatal("expected a restore when the test removed an assignment")
+	}
+	if !accountGroupQuotaMatchesSnapshot(true, &value, &value) {
+		t.Fatal("expected no cleanup write when the assignment is unchanged")
+	}
+	if accountGroupQuotaMatchesSnapshot(true, &other, &value) {
+		t.Fatal("expected a restore when the assignment value changed")
+	}
+}
+
 func TestResourceAccountGroupQuotaCreateDoesNotAssignWhenOwnershipCannotBeVerified(t *testing.T) {
 	assigned := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/quotas":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"quotas":[{"accountGroupQuotas":[{"value":100,"aid":"ag-1"}]}]}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/account-groups":
 			w.Header().Set("Content-Type", "application/problem+json")
 			w.WriteHeader(http.StatusForbidden)
@@ -510,6 +579,77 @@ func TestResourceAccountGroupQuotaCreateDoesNotAssignWhenOwnershipCannotBeVerifi
 	}
 	if assigned {
 		t.Fatal("assign was called before ownership was verified")
+	}
+}
+
+func TestResourceAccountGroupQuotaCreateAssignsWhenOrganizationIDIsKnown(t *testing.T) {
+	listed := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/quotas":
+			_, _ = w.Write([]byte(`{
+  "quotas": [
+    {
+      "organizationQuota": { "value": 1000, "orgId": "org-a" },
+      "accountGroupQuotas": [
+        { "value": 100, "aid": "ag-1" }
+      ]
+    }
+  ]
+}`))
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/account-groups"):
+			listed = true
+			t.Errorf("unexpected account group request %s %s", r.Method, r.URL.Path)
+			http.Error(w, "unexpected request", http.StatusForbidden)
+		case r.Method == http.MethodPost && r.URL.Path == "/quotas/account-groups/assign":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{}`))
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			http.Error(w, "unexpected request", http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	d := accountGroupQuotaResourceData(t, "org-a", "ag-1", "100")
+	if err := resourceAccountGroupQuotaCreate(d, testQuotaAPIClient(server)); err != nil {
+		t.Fatalf("resourceAccountGroupQuotaCreate() error = %v", err)
+	}
+	if listed {
+		t.Fatal("account groups API was called even though GET /quotas included orgId")
+	}
+	if d.Id() != "org-a/ag-1" {
+		t.Fatalf("id = %q, want org-a/ag-1", d.Id())
+	}
+}
+
+func TestResourceAccountGroupQuotaCreateInsufficientPermissionsOnGetQuotas(t *testing.T) {
+	assigned := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/quotas":
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"title":"Forbidden","status":403}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/quotas/account-groups/assign":
+			assigned = true
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{}`))
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			http.Error(w, "unexpected request", http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	d := accountGroupQuotaResourceData(t, "org-a", "ag-1", "100")
+	err := resourceAccountGroupQuotaCreate(d, testQuotaAPIClient(server))
+	if err == nil || !strings.Contains(err.Error(), "insufficient permissions") || !strings.Contains(err.Error(), "Edit organization and account group quotas") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if assigned {
+		t.Fatal("assign was called after GET /quotas returned 403")
 	}
 }
 
