@@ -141,14 +141,6 @@ func expandOperationIDs(d *schema.ResourceData) []string {
 	return operationIDs
 }
 
-func getConnectorOperations(apiClient *client.APIClient, connectorID string) (*connectors.Assignments, *http.Response, error) {
-	return getConnectorOperationsForType(apiClient, "generic", connectorID)
-}
-
-func setConnectorOperations(apiClient *client.APIClient, connectorID string, operationIDs []string) (*connectors.Assignments, *http.Response, error) {
-	return setConnectorOperationsForType(apiClient, "generic", connectorID, operationIDs, false)
-}
-
 func getConnectorOperationsForType(apiClient *client.APIClient, connectorType, connectorID string) (*connectors.Assignments, *http.Response, error) {
 	switch connectorType {
 	case "generic":

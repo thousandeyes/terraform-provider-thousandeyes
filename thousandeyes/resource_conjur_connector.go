@@ -111,7 +111,7 @@ func buildConjurConnectorRequest(d *schema.ResourceData) *connectors.ConjurConne
 
 func setConjurConnectorResourceData(d *schema.ResourceData, connector *connectors.ConjurConnector) error {
 	if connector == nil {
-		return fmt.Errorf("Conjur connector response is nil")
+		return fmt.Errorf("conjur connector response is nil")
 	}
 	priorList, _ := d.Get("authentication").([]interface{})
 	prior := map[string]interface{}{}

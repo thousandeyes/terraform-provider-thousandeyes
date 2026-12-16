@@ -132,7 +132,7 @@ func buildCredentialVaultSecrets(rawSecrets, priorSecrets []interface{}) []conne
 
 func setCredentialVaultOperationResourceData(d *schema.ResourceData, operation *connectors.CredentialVaultOperation) error {
 	if operation == nil {
-		return fmt.Errorf("Credential Vault operation response is nil")
+		return fmt.Errorf("credential vault operation response is nil")
 	}
 	if err := d.Set("name", operation.Name); err != nil {
 		return err

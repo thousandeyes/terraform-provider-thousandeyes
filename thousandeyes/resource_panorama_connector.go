@@ -291,7 +291,7 @@ func isPanoramaConnectorResourceRequest(req *http.Request) bool {
 
 func setPanoramaConnectorResourceData(d *schema.ResourceData, connector *connectors.PanoramaConnector) error {
 	if connector == nil {
-		return fmt.Errorf("Panorama connector response is nil")
+		return fmt.Errorf("panorama connector response is nil")
 	}
 	if err := d.Set("name", connector.Name); err != nil {
 		return err
@@ -345,7 +345,7 @@ func setPanoramaConnectorResourceData(d *schema.ResourceData, connector *connect
 			"token": token,
 		}
 	default:
-		return fmt.Errorf("Panorama connector response missing supported authentication")
+		return fmt.Errorf("panorama connector response missing supported authentication")
 	}
 	return d.Set("authentication", []interface{}{authMap})
 }
