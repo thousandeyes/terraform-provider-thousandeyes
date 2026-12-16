@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net/http"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
@@ -45,7 +46,7 @@ func resourceOperationConnectorAssignmentCreate(d *schema.ResourceData, m interf
 	operationID := d.Get("operation_id").(string)
 	log.Printf("[INFO] Creating operation connector assignment for %s operation %s", operationType, operationID)
 
-	if _, err := setOperationConnectors(m.(*client.APIClient), operationType, operationID, expandConnectorIDs(d), d.Get("confirm_disabled_objects").(bool)); err != nil {
+	if _, _, err := setOperationConnectors(m.(*client.APIClient), operationType, operationID, expandConnectorIDs(d), d.Get("confirm_disabled_objects").(bool)); err != nil {
 		return err
 	}
 	d.SetId(operationConnectorAssignmentResourceID(operationType, operationID))
@@ -61,9 +62,9 @@ func resourceOperationConnectorAssignmentRead(d *schema.ResourceData, m interfac
 	}
 	log.Printf("[INFO] Reading connector assignments for %s operation %s", operationType, operationID)
 
-	assignments, err := getOperationConnectors(apiClient, operationType, operationID)
+	assignments, httpResp, err := getOperationConnectors(apiClient, operationType, operationID)
 	if err != nil {
-		if IsNotFoundError(err) {
+		if httpResp != nil && httpResp.StatusCode == http.StatusNotFound {
 			log.Printf("[INFO] Operation %s not found, removing connector assignment from state", operationID)
 			d.SetId("")
 			return nil
@@ -92,7 +93,7 @@ func resourceOperationConnectorAssignmentUpdate(d *schema.ResourceData, m interf
 	operationType := d.Get("operation_type").(string)
 	operationID := d.Get("operation_id").(string)
 	log.Printf("[INFO] Updating connector assignments for %s operation %s", operationType, operationID)
-	if _, err := setOperationConnectors(m.(*client.APIClient), operationType, operationID, expandConnectorIDs(d), d.Get("confirm_disabled_objects").(bool)); err != nil {
+	if _, _, err := setOperationConnectors(m.(*client.APIClient), operationType, operationID, expandConnectorIDs(d), d.Get("confirm_disabled_objects").(bool)); err != nil {
 		return err
 	}
 	return resourceOperationConnectorAssignmentRead(d, m)
@@ -105,7 +106,8 @@ func resourceOperationConnectorAssignmentDelete(d *schema.ResourceData, m interf
 		operationType, operationID, _ = strings.Cut(d.Id(), "/")
 	}
 	log.Printf("[INFO] Removing connector assignments from %s operation %s", operationType, operationID)
-	if _, err := setOperationConnectors(m.(*client.APIClient), operationType, operationID, []string{}, d.Get("confirm_disabled_objects").(bool)); err != nil && !IsNotFoundError(err) {
+	_, httpResp, err := setOperationConnectors(m.(*client.APIClient), operationType, operationID, []string{}, d.Get("confirm_disabled_objects").(bool))
+	if err != nil && (httpResp == nil || httpResp.StatusCode != http.StatusNotFound) {
 		return err
 	}
 	d.SetId("")
@@ -121,23 +123,23 @@ func expandConnectorIDs(d *schema.ResourceData) []string {
 	return connectorIDs
 }
 
-func getOperationConnectors(apiClient *client.APIClient, operationType, operationID string) (*connectors.Assignments, error) {
+func getOperationConnectors(apiClient *client.APIClient, operationType, operationID string) (*connectors.Assignments, *http.Response, error) {
 	api := (*connectors.OperationConnectorsAPIService)(&apiClient.Common)
 	req := api.GetOperationConnectors(operationType, operationID)
 	req = SetAidFromContext(apiClient.GetConfig().Context, req)
-	resp, _, err := req.Execute()
-	return resp, err
+	resp, httpResp, err := req.Execute()
+	return resp, httpResp, err
 }
 
-func setOperationConnectors(apiClient *client.APIClient, operationType, operationID string, connectorIDs []string, confirmDisabledObjects bool) (*connectors.Assignments, error) {
+func setOperationConnectors(apiClient *client.APIClient, operationType, operationID string, connectorIDs []string, confirmDisabledObjects bool) (*connectors.Assignments, *http.Response, error) {
 	api := (*connectors.OperationConnectorsAPIService)(&apiClient.Common)
 	req := api.SetOperationConnectors(operationType, operationID).RequestBody(connectorIDs)
 	if operationType == "credential-vault" {
 		req = req.ConfirmDisabledObjects(confirmDisabledObjects)
 	}
 	req = SetAidFromContext(apiClient.GetConfig().Context, req)
-	resp, _, err := req.Execute()
-	return resp, err
+	resp, httpResp, err := req.Execute()
+	return resp, httpResp, err
 }
 
 func operationConnectorAssignmentResourceID(operationType, operationID string) string {

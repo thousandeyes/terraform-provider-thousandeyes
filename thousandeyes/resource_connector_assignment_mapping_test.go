@@ -64,7 +64,7 @@ func TestSetConnectorOperationsForTypeRequestMapping(t *testing.T) {
 			defer server.Close()
 
 			apiClient := assignmentTestClient(server)
-			if _, err := setConnectorOperationsForType(apiClient, tt.connectorType, "connector-id", tt.operationIDs, tt.confirmDisabledObjects); err != nil {
+			if _, _, err := setConnectorOperationsForType(apiClient, tt.connectorType, "connector-id", tt.operationIDs, tt.confirmDisabledObjects); err != nil {
 				t.Fatalf("set connector operations: %v", err)
 			}
 		})
@@ -95,7 +95,7 @@ func TestSetOperationConnectorsRequestMapping(t *testing.T) {
 	defer server.Close()
 
 	apiClient := assignmentTestClient(server)
-	if _, err := setOperationConnectors(apiClient, "credential-vault", "operation-id", []string{"conjur-connector-id"}, true); err != nil {
+	if _, _, err := setOperationConnectors(apiClient, "credential-vault", "operation-id", []string{"conjur-connector-id"}, true); err != nil {
 		t.Fatalf("set operation connectors: %v", err)
 	}
 }
@@ -239,4 +239,104 @@ func assignmentTestClient(server *httptest.Server) *client.APIClient {
 	config.HTTPClient = server.Client()
 	config.Context = context.WithValue(context.Background(), accountGroupIdKey, "1234")
 	return client.NewAPIClient(config)
+}
+
+func TestAssignmentNotFoundHandlingUsesHTTPStatus(t *testing.T) {
+	directions := []struct {
+		name string
+	}{
+		{name: "connector_to_operation"},
+		{name: "operation_to_connector"},
+	}
+	operations := []struct {
+		name   string
+		method string
+	}{
+		{name: "read", method: http.MethodGet},
+		{name: "delete", method: http.MethodPut},
+	}
+	responses := []struct {
+		name      string
+		status    int
+		wantError bool
+	}{
+		{name: "forbidden_with_not_found_message", status: http.StatusForbidden, wantError: true},
+		{name: "not_found", status: http.StatusNotFound},
+	}
+
+	for _, direction := range directions {
+		for _, operation := range operations {
+			for _, response := range responses {
+				t.Run(direction.name+"/"+operation.name+"/"+response.name, func(t *testing.T) {
+					path := "/connectors/conjur/connector-id/operations"
+					resourceID := "conjur/connector-id"
+					var data *schema.ResourceData
+					if direction.name == "connector_to_operation" {
+						data = schema.TestResourceDataRaw(t, schemas.ConnectorAssignmentSchema, map[string]interface{}{
+							"connector_type": "conjur",
+							"connector_id":   "connector-id",
+							"operation_ids":  []interface{}{"operation-id"},
+						})
+					} else {
+						path = "/operations/credential-vault/operation-id/connectors"
+						resourceID = "credential-vault/operation-id"
+						data = schema.TestResourceDataRaw(t, schemas.OperationConnectorAssignmentSchema, map[string]interface{}{
+							"operation_type": "credential-vault",
+							"operation_id":   "operation-id",
+							"connector_ids":  []interface{}{"conjur-connector-id"},
+						})
+					}
+					data.SetId(resourceID)
+
+					requestCount := 0
+					server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						requestCount++
+						if r.Method != operation.method || r.URL.Path != path {
+							t.Errorf("request = %s %s, want %s %s", r.Method, r.URL.Path, operation.method, path)
+						}
+						w.Header().Set("Content-Type", "application/json")
+						w.WriteHeader(response.status)
+						_, _ = w.Write([]byte(`{"message":"not found"}`))
+					}))
+					defer server.Close()
+
+					apiClient := assignmentTestClient(server)
+					var err error
+					if direction.name == "connector_to_operation" {
+						if operation.name == "read" {
+							err = resourceConnectorAssignmentRead(data, apiClient)
+						} else {
+							err = resourceConnectorAssignmentDelete(data, apiClient)
+						}
+					} else if operation.name == "read" {
+						err = resourceOperationConnectorAssignmentRead(data, apiClient)
+					} else {
+						err = resourceOperationConnectorAssignmentDelete(data, apiClient)
+					}
+
+					if response.wantError {
+						if err == nil {
+							t.Fatal("expected HTTP 403 to return an error")
+						}
+						if !strings.Contains(strings.ToLower(err.Error()), "not found") {
+							t.Fatalf("error %q does not contain the mocked not-found message", err)
+						}
+						if got := data.Id(); got != resourceID {
+							t.Fatalf("HTTP 403 changed assignment ID to %q, want %q", got, resourceID)
+						}
+					} else {
+						if err != nil {
+							t.Fatalf("HTTP 404 should be treated as already gone: %v", err)
+						}
+						if got := data.Id(); got != "" {
+							t.Fatalf("HTTP 404 left assignment ID %q, want empty", got)
+						}
+					}
+					if requestCount != 1 {
+						t.Fatalf("received %d requests, want exactly one", requestCount)
+					}
+				})
+			}
+		}
+	}
 }

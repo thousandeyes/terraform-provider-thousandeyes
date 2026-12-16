@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net/http"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
@@ -57,7 +58,7 @@ func resourceConnectorAssignmentCreate(d *schema.ResourceData, m interface{}) er
 	connectorType := d.Get("connector_type").(string)
 	log.Printf("[INFO] Creating ThousandEyes Connector Assignment for connector %s", connectorID)
 
-	if _, err := setConnectorOperationsForType(m.(*client.APIClient), connectorType, connectorID, expandOperationIDs(d), d.Get("confirm_disabled_objects").(bool)); err != nil {
+	if _, _, err := setConnectorOperationsForType(m.(*client.APIClient), connectorType, connectorID, expandOperationIDs(d), d.Get("confirm_disabled_objects").(bool)); err != nil {
 		return err
 	}
 
@@ -75,9 +76,9 @@ func resourceConnectorAssignmentRead(d *schema.ResourceData, m interface{}) erro
 
 	log.Printf("[INFO] Reading ThousandEyes Connector Assignment for connector %s", connectorID)
 
-	assignments, err := getConnectorOperationsForType(apiClient, connectorType, connectorID)
+	assignments, httpResp, err := getConnectorOperationsForType(apiClient, connectorType, connectorID)
 	if err != nil {
-		if IsNotFoundError(err) {
+		if httpResp != nil && httpResp.StatusCode == http.StatusNotFound {
 			log.Printf("[INFO] Connector %s not found, removing connector assignment from state", connectorID)
 			d.SetId("")
 			return nil
@@ -106,7 +107,7 @@ func resourceConnectorAssignmentUpdate(d *schema.ResourceData, m interface{}) er
 	connectorType := d.Get("connector_type").(string)
 	log.Printf("[INFO] Updating ThousandEyes Connector Assignment for connector %s", connectorID)
 
-	if _, err := setConnectorOperationsForType(m.(*client.APIClient), connectorType, connectorID, expandOperationIDs(d), d.Get("confirm_disabled_objects").(bool)); err != nil {
+	if _, _, err := setConnectorOperationsForType(m.(*client.APIClient), connectorType, connectorID, expandOperationIDs(d), d.Get("confirm_disabled_objects").(bool)); err != nil {
 		return err
 	}
 
@@ -122,7 +123,8 @@ func resourceConnectorAssignmentDelete(d *schema.ResourceData, m interface{}) er
 
 	log.Printf("[INFO] Deleting ThousandEyes Connector Assignment for connector %s", connectorID)
 
-	if _, err := setConnectorOperationsForType(m.(*client.APIClient), connectorType, connectorID, []string{}, d.Get("confirm_disabled_objects").(bool)); err != nil && !IsNotFoundError(err) {
+	_, httpResp, err := setConnectorOperationsForType(m.(*client.APIClient), connectorType, connectorID, []string{}, d.Get("confirm_disabled_objects").(bool))
+	if err != nil && (httpResp == nil || httpResp.StatusCode != http.StatusNotFound) {
 		return err
 	}
 
@@ -139,61 +141,61 @@ func expandOperationIDs(d *schema.ResourceData) []string {
 	return operationIDs
 }
 
-func getConnectorOperations(apiClient *client.APIClient, connectorID string) (*connectors.Assignments, error) {
+func getConnectorOperations(apiClient *client.APIClient, connectorID string) (*connectors.Assignments, *http.Response, error) {
 	return getConnectorOperationsForType(apiClient, "generic", connectorID)
 }
 
-func setConnectorOperations(apiClient *client.APIClient, connectorID string, operationIDs []string) (*connectors.Assignments, error) {
+func setConnectorOperations(apiClient *client.APIClient, connectorID string, operationIDs []string) (*connectors.Assignments, *http.Response, error) {
 	return setConnectorOperationsForType(apiClient, "generic", connectorID, operationIDs, false)
 }
 
-func getConnectorOperationsForType(apiClient *client.APIClient, connectorType, connectorID string) (*connectors.Assignments, error) {
+func getConnectorOperationsForType(apiClient *client.APIClient, connectorType, connectorID string) (*connectors.Assignments, *http.Response, error) {
 	switch connectorType {
 	case "generic":
 		api := (*connectors.GenericConnectorsAPIService)(&apiClient.Common)
 		req := api.ListGenericConnectorOperations(connectorID)
 		req = SetAidFromContext(apiClient.GetConfig().Context, req)
-		resp, _, err := req.Execute()
-		return resp, err
+		resp, httpResp, err := req.Execute()
+		return resp, httpResp, err
 	case "panorama":
 		api := (*connectors.PanoramaConnectorsAPIService)(&apiClient.Common)
 		req := api.GetPanoramaConnectorOperations(connectorID)
 		req = SetAidFromContext(apiClient.GetConfig().Context, req)
-		resp, _, err := req.Execute()
-		return resp, err
+		resp, httpResp, err := req.Execute()
+		return resp, httpResp, err
 	case "conjur":
 		api := (*connectors.CyberArkConjurConnectorsAPIService)(&apiClient.Common)
 		req := api.GetConjurConnectorOperations(connectorID)
 		req = SetAidFromContext(apiClient.GetConfig().Context, req)
-		resp, _, err := req.Execute()
-		return resp, err
+		resp, httpResp, err := req.Execute()
+		return resp, httpResp, err
 	default:
-		return nil, fmt.Errorf("unsupported connector type %q", connectorType)
+		return nil, nil, fmt.Errorf("unsupported connector type %q", connectorType)
 	}
 }
 
-func setConnectorOperationsForType(apiClient *client.APIClient, connectorType, connectorID string, operationIDs []string, confirmDisabledObjects bool) (*connectors.Assignments, error) {
+func setConnectorOperationsForType(apiClient *client.APIClient, connectorType, connectorID string, operationIDs []string, confirmDisabledObjects bool) (*connectors.Assignments, *http.Response, error) {
 	switch connectorType {
 	case "generic":
 		api := (*connectors.GenericConnectorsAPIService)(&apiClient.Common)
 		req := api.SetGenericConnectorOperations(connectorID).RequestBody(operationIDs)
 		req = SetAidFromContext(apiClient.GetConfig().Context, req)
-		resp, _, err := req.Execute()
-		return resp, err
+		resp, httpResp, err := req.Execute()
+		return resp, httpResp, err
 	case "panorama":
 		api := (*connectors.PanoramaConnectorsAPIService)(&apiClient.Common)
 		req := api.SetPanoramaConnectorOperations(connectorID).RequestBody(operationIDs)
 		req = SetAidFromContext(apiClient.GetConfig().Context, req)
-		resp, _, err := req.Execute()
-		return resp, err
+		resp, httpResp, err := req.Execute()
+		return resp, httpResp, err
 	case "conjur":
 		api := (*connectors.CyberArkConjurConnectorsAPIService)(&apiClient.Common)
 		req := api.SetConjurConnectorOperations(connectorID).RequestBody(operationIDs).ConfirmDisabledObjects(confirmDisabledObjects)
 		req = SetAidFromContext(apiClient.GetConfig().Context, req)
-		resp, _, err := req.Execute()
-		return resp, err
+		resp, httpResp, err := req.Execute()
+		return resp, httpResp, err
 	default:
-		return nil, fmt.Errorf("unsupported connector type %q", connectorType)
+		return nil, nil, fmt.Errorf("unsupported connector type %q", connectorType)
 	}
 }
 

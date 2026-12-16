@@ -2,6 +2,7 @@ package thousandeyes
 
 import (
 	"fmt"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -201,8 +202,8 @@ func TestAccCredentialVaultOperationConnectorAssignments(t *testing.T) {
 					continue
 				}
 				operationType, operationID, _ := strings.Cut(rs.Primary.ID, "/")
-				assignments, err := getOperationConnectors(testClient, operationType, operationID)
-				if err != nil && !IsNotFoundError(err) {
+				assignments, httpResp, err := getOperationConnectors(testClient, operationType, operationID)
+				if err != nil && (httpResp == nil || httpResp.StatusCode != http.StatusNotFound) {
 					return err
 				}
 				if assignments != nil && len(assignments.Items) != 0 {
@@ -254,8 +255,8 @@ func TestAccConjurConnectorCredentialVaultAssignments(t *testing.T) {
 				if rs.Type != "thousandeyes_connector_assignment" {
 					continue
 				}
-				assignments, err := getConnectorOperationsForType(testClient, "conjur", rs.Primary.Attributes["connector_id"])
-				if err != nil && !IsNotFoundError(err) {
+				assignments, httpResp, err := getConnectorOperationsForType(testClient, "conjur", rs.Primary.Attributes["connector_id"])
+				if err != nil && (httpResp == nil || httpResp.StatusCode != http.StatusNotFound) {
 					return err
 				}
 				if assignments != nil && len(assignments.Items) != 0 {
