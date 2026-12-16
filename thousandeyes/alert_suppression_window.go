@@ -1,14 +1,128 @@
 package thousandeyes
 
 import (
+	"errors"
 	"fmt"
+	"net/http"
+	"sort"
 	"strings"
+	"sync"
 
 	"github.com/thousandeyes/thousandeyes-sdk-go/v4/alerts"
 	"github.com/thousandeyes/thousandeyes-sdk-go/v4/client"
 )
 
 const alertSuppressionWindowTestAssociationIDSeparator = ":"
+
+type alertSuppressionWindowAPIError struct {
+	status int
+	err    error
+}
+
+func (e *alertSuppressionWindowAPIError) Error() string {
+	if e == nil || e.err == nil {
+		return ""
+	}
+	return e.err.Error()
+}
+
+func (e *alertSuppressionWindowAPIError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.err
+}
+
+func wrapAlertSuppressionWindowAPIError(resp *http.Response, err error) error {
+	if err == nil {
+		return nil
+	}
+	status := 0
+	if resp != nil {
+		status = resp.StatusCode
+	}
+	return &alertSuppressionWindowAPIError{status: status, err: err}
+}
+
+func isAlertSuppressionWindowNotFound(err error) bool {
+	var apiErr *alertSuppressionWindowAPIError
+	if errors.As(err, &apiErr) {
+		return apiErr.status == http.StatusNotFound
+	}
+	return false
+}
+
+type alertSuppressionWindowKeyedLock struct {
+	mu      sync.Mutex
+	waiters int
+}
+
+type alertSuppressionWindowLockSet struct {
+	mu    sync.Mutex
+	locks map[string]*alertSuppressionWindowKeyedLock
+}
+
+var alertSuppressionWindowLocks = alertSuppressionWindowLockSet{
+	locks: map[string]*alertSuppressionWindowKeyedLock{},
+}
+
+func accountGroupIDFromClient(apiClient *client.APIClient) string {
+	if apiClient == nil || apiClient.GetConfig() == nil || apiClient.GetConfig().Context == nil {
+		return ""
+	}
+	aid, _ := apiClient.GetConfig().Context.Value(accountGroupIdKey).(string)
+	return aid
+}
+
+func alertSuppressionWindowLockKey(aid, windowID string) string {
+	return aid + "\x00" + windowID
+}
+
+func lockAlertSuppressionWindows(apiClient *client.APIClient, windowIDs ...string) func() {
+	aid := accountGroupIDFromClient(apiClient)
+	unique := make([]string, 0, len(windowIDs))
+	seen := make(map[string]struct{}, len(windowIDs))
+	for _, windowID := range windowIDs {
+		if windowID == "" {
+			continue
+		}
+		if _, ok := seen[windowID]; ok {
+			continue
+		}
+		seen[windowID] = struct{}{}
+		unique = append(unique, windowID)
+	}
+	sort.Strings(unique)
+
+	held := make([]*alertSuppressionWindowKeyedLock, 0, len(unique))
+	keys := make([]string, 0, len(unique))
+	for _, windowID := range unique {
+		key := alertSuppressionWindowLockKey(aid, windowID)
+		alertSuppressionWindowLocks.mu.Lock()
+		entry := alertSuppressionWindowLocks.locks[key]
+		if entry == nil {
+			entry = &alertSuppressionWindowKeyedLock{}
+			alertSuppressionWindowLocks.locks[key] = entry
+		}
+		entry.waiters++
+		alertSuppressionWindowLocks.mu.Unlock()
+		entry.mu.Lock()
+		held = append(held, entry)
+		keys = append(keys, key)
+	}
+
+	return func() {
+		for i := len(held) - 1; i >= 0; i-- {
+			held[i].mu.Unlock()
+			alertSuppressionWindowLocks.mu.Lock()
+			held[i].waiters--
+			if held[i].waiters == 0 {
+				delete(alertSuppressionWindowLocks.locks, keys[i])
+			}
+			alertSuppressionWindowLocks.mu.Unlock()
+		}
+	}
+}
 
 func alertSuppressionWindowsAPI(apiClient *client.APIClient) *alerts.AlertSuppressionWindowsAPIService {
 	return (*alerts.AlertSuppressionWindowsAPIService)(&apiClient.Common)
@@ -17,8 +131,11 @@ func alertSuppressionWindowsAPI(apiClient *client.APIClient) *alerts.AlertSuppre
 func listAlertSuppressionWindows(apiClient *client.APIClient) (*alerts.AlertSuppressionWindows, error) {
 	req := alertSuppressionWindowsAPI(apiClient).GetAlertSuppressionWindows()
 	req = SetAidFromContext(apiClient.GetConfig().Context, req)
-	resp, _, err := req.Execute()
-	return resp, err
+	resp, httpResp, err := req.Execute()
+	if err != nil {
+		return nil, wrapAlertSuppressionWindowAPIError(httpResp, err)
+	}
+	return resp, nil
 }
 
 func listConfiguredAlertSuppressionWindows(apiClient *client.APIClient) ([]alerts.AlertSuppressionWindow, error) {
@@ -46,15 +163,21 @@ func getAlertSuppressionWindowDetail(apiClient *client.APIClient, windowID strin
 		req = req.Expand(knownExpandAlertTestOptions())
 	}
 	req = SetAidFromContext(apiClient.GetConfig().Context, req)
-	resp, _, err := req.Execute()
-	return resp, err
+	resp, httpResp, err := req.Execute()
+	if err != nil {
+		return nil, wrapAlertSuppressionWindowAPIError(httpResp, err)
+	}
+	return resp, nil
 }
 
 func updateAlertSuppressionWindow(apiClient *client.APIClient, windowID string, request alerts.AlertSuppressionWindowRequest) (*alerts.AlertSuppressionWindowDetail, error) {
 	req := alertSuppressionWindowsAPI(apiClient).UpdateAlertSuppressionWindow(windowID).AlertSuppressionWindowRequest(request).Expand(knownExpandAlertTestOptions())
 	req = SetAidFromContext(apiClient.GetConfig().Context, req)
-	resp, _, err := req.Execute()
-	return resp, err
+	resp, httpResp, err := req.Execute()
+	if err != nil {
+		return nil, wrapAlertSuppressionWindowAPIError(httpResp, err)
+	}
+	return resp, nil
 }
 
 func alertSuppressionWindowTestIDs(window *alerts.AlertSuppressionWindowDetail) ([]string, error) {
@@ -150,6 +273,12 @@ func alertSuppressionWindowRequestFromDetail(window *alerts.AlertSuppressionWind
 }
 
 func addTestToAlertSuppressionWindow(apiClient *client.APIClient, windowID, testID string) (*alerts.AlertSuppressionWindowDetail, bool, error) {
+	unlock := lockAlertSuppressionWindows(apiClient, windowID)
+	defer unlock()
+	return addTestToAlertSuppressionWindowLocked(apiClient, windowID, testID)
+}
+
+func addTestToAlertSuppressionWindowLocked(apiClient *client.APIClient, windowID, testID string) (*alerts.AlertSuppressionWindowDetail, bool, error) {
 	window, err := getAlertSuppressionWindow(apiClient, windowID)
 	if err != nil {
 		return nil, false, err
@@ -170,6 +299,12 @@ func addTestToAlertSuppressionWindow(apiClient *client.APIClient, windowID, test
 }
 
 func removeTestFromAlertSuppressionWindow(apiClient *client.APIClient, windowID, testID string) (*alerts.AlertSuppressionWindowDetail, error) {
+	unlock := lockAlertSuppressionWindows(apiClient, windowID)
+	defer unlock()
+	return removeTestFromAlertSuppressionWindowLocked(apiClient, windowID, testID)
+}
+
+func removeTestFromAlertSuppressionWindowLocked(apiClient *client.APIClient, windowID, testID string) (*alerts.AlertSuppressionWindowDetail, error) {
 	window, err := getAlertSuppressionWindow(apiClient, windowID)
 	if err != nil {
 		return nil, err
@@ -189,6 +324,12 @@ func removeTestFromAlertSuppressionWindow(apiClient *client.APIClient, windowID,
 }
 
 func replaceTestOnAlertSuppressionWindow(apiClient *client.APIClient, windowID, oldTestID, newTestID string) (*alerts.AlertSuppressionWindowDetail, error) {
+	unlock := lockAlertSuppressionWindows(apiClient, windowID)
+	defer unlock()
+	return replaceTestOnAlertSuppressionWindowLocked(apiClient, windowID, oldTestID, newTestID)
+}
+
+func replaceTestOnAlertSuppressionWindowLocked(apiClient *client.APIClient, windowID, oldTestID, newTestID string) (*alerts.AlertSuppressionWindowDetail, error) {
 	window, err := getAlertSuppressionWindow(apiClient, windowID)
 	if err != nil {
 		return nil, err

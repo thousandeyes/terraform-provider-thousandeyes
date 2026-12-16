@@ -1,6 +1,8 @@
 package thousandeyes
 
 import (
+	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -121,6 +123,22 @@ func TestAlertSuppressionWindowRequestFromDetailPreservesScheduleAndSettings(t *
 	}
 	if _, err := alertSuppressionWindowTestIDs(omitted); err == nil || !strings.Contains(err.Error(), "did not include expanded tests") {
 		t.Fatalf("expected omitted tests to fail closed, got %v", err)
+	}
+}
+
+func TestIsAlertSuppressionWindowNotFoundUsesHTTPStatus(t *testing.T) {
+	notFound := wrapAlertSuppressionWindowAPIError(&http.Response{StatusCode: http.StatusNotFound}, fmt.Errorf("404 not found"))
+	if !isAlertSuppressionWindowNotFound(notFound) {
+		t.Fatal("expected 404 to be treated as a missing window")
+	}
+
+	forbidden := wrapAlertSuppressionWindowAPIError(&http.Response{StatusCode: http.StatusForbidden}, fmt.Errorf("403 Forbidden account group not found"))
+	if isAlertSuppressionWindowNotFound(forbidden) {
+		t.Fatal("expected 403 not to be treated as a missing window")
+	}
+
+	if isAlertSuppressionWindowNotFound(fmt.Errorf("account group not found")) {
+		t.Fatal("expected a message without HTTP status not to be treated as a missing window")
 	}
 }
 

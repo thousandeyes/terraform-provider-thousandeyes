@@ -210,8 +210,76 @@ func TestAlertSuppressionWindowTestAssociationUpdateRollsBackWhenSourceWindowUpd
 	if err == nil {
 		t.Fatal("expected update to fail when the source window cannot be updated")
 	}
+	require.Equal(t, "2411:managed-test", data.Id())
+	require.Equal(t, "2411", data.Get("window_id"))
+	require.Equal(t, "managed-test", data.Get("test_id"))
 	require.Equal(t, []string{"keep-a", "managed-test"}, store.mustGet("2411").TestIDs)
 	require.Equal(t, []string{"keep-b"}, store.mustGet("2422").TestIDs)
+
+	r := resourceAlertSuppressionWindowTestAssociation()
+	prior := data.State()
+	refreshed, diags := r.RefreshWithoutUpgrade(context.Background(), prior, apiClient)
+	require.False(t, diags.HasError(), "refresh failed: %v", diags)
+	require.NotNil(t, refreshed)
+	require.Equal(t, "2411:managed-test", refreshed.ID)
+	require.Equal(t, "2411", refreshed.Attributes["window_id"])
+	require.Equal(t, "managed-test", refreshed.Attributes["test_id"])
+}
+
+func TestAlertSuppressionWindowTestAssociationParallelAddsPreserveExistingAndNewAssociations(t *testing.T) {
+	store := newAlertSuppressionWindowStore(aswTestAID)
+	store.put(newAlertSuppressionWindowState("2411", aswDefaultName, []string{"existing-test"}))
+	transport := store.roundTrip(t)
+	wrapped := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodGet {
+			time.Sleep(25 * time.Millisecond)
+		}
+		return transport.RoundTrip(r)
+	})
+	apiClient := newAlertSuppressionWindowTestClient(wrapped, aswTestAID)
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	for _, testID := range []string{"managed-a", "managed-b"} {
+		wg.Add(1)
+		go func(testID string) {
+			defer wg.Done()
+			_, _, err := addTestToAlertSuppressionWindow(apiClient, "2411", testID)
+			errs <- err
+		}(testID)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		require.NoError(t, err)
+	}
+	got := store.mustGet("2411").TestIDs
+	if !stringSlicesEqualUnordered(got, []string{"existing-test", "managed-a", "managed-b"}) {
+		t.Fatalf("expected existing and both new associations to remain, got %v", got)
+	}
+	store.assertUnchangedSettings(t, "2411")
+}
+
+func TestAlertSuppressionWindowTestAssociationReadKeepsStateOnForbidden(t *testing.T) {
+	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return jsonResponse(http.StatusForbidden, `{"title":"Forbidden","detail":"account group not found"}`), nil
+	})
+	data := schema.TestResourceDataRaw(t, resourceAlertSuppressionWindowTestAssociation().Schema, map[string]interface{}{
+		"window_id": "2411",
+		"test_id":   "managed-test",
+	})
+	data.SetId("2411:managed-test")
+
+	err := resourceAlertSuppressionWindowTestAssociationRead(data, newAlertSuppressionWindowTestClient(transport, aswTestAID))
+	if err == nil {
+		t.Fatal("expected a 403 response to return an error")
+	}
+	if isAlertSuppressionWindowNotFound(err) {
+		t.Fatalf("403 must not be treated as a missing window, got %v", err)
+	}
+	if data.Id() != "2411:managed-test" {
+		t.Fatalf("expected state to be retained on 403, got ID %q", data.Id())
+	}
 }
 
 func TestAlertSuppressionWindowTestAssociationPreservesDuplicateUnrelatedTests(t *testing.T) {
@@ -621,7 +689,7 @@ func checkAlertSuppressionWindowTests(windowID string, expectedTestIDs []string,
 func checkAlertSuppressionWindowHasNoTests(windowID string, testIDs ...string) error {
 	window, err := getAlertSuppressionWindow(testClient, windowID)
 	if err != nil {
-		if IsNotFoundError(err) {
+		if isAlertSuppressionWindowNotFound(err) {
 			return nil
 		}
 		return err

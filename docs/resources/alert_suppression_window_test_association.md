@@ -12,9 +12,9 @@ This resource does not create or delete the window. It looks up the window in th
 
 Apply reads the current window first and writes the existing schedule, settings, and unrelated test associations back with the managed test change. Associations made outside Terraform for other tests are preserved. Removing this resource unassigns only the managed test.
 
-A GET-then-PUT update is not atomic: concurrent changes to the same window can be overwritten. Do not manage the same window with more than one of these resources in the same configuration; last write wins.
+Updates to the same window in one process are serialized per account group and window so parallel resources keep each other's associations. Separate Terraform processes can still overwrite each other.
 
-Changing window_id adds the test to the new window and then removes it from the old window. That cross-window update is not atomic.
+Changing window_id adds the test to the new window and then removes it from the old window. That cross-window update is not atomic. If the move fails after a successful add, the provider rolls back the destination and keeps the original resource ID and attributes.
 
 The resource ID is window_id:test_id. ThousandEyes window IDs and test IDs do not contain colons.
 

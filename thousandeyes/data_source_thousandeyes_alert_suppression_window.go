@@ -84,7 +84,7 @@ func dataSourceThousandEyesAlertSuppressionWindowRead(d *schema.ResourceData, me
 func findAlertSuppressionWindowByID(apiClient *client.APIClient, windowID string) (*alerts.AlertSuppressionWindowDetail, error) {
 	window, err := getAlertSuppressionWindowIdentity(apiClient, windowID)
 	if err != nil {
-		if IsNotFoundError(err) {
+		if isAlertSuppressionWindowNotFound(err) {
 			return nil, fmt.Errorf("unable to locate an alert suppression window with ID %q in the configured account group", windowID)
 		}
 		return nil, err

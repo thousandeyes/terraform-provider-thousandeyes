@@ -167,6 +167,26 @@ func TestDataSourceThousandEyesAlertSuppressionWindowRead_NotFoundByID(t *testin
 	}
 }
 
+func TestDataSourceThousandEyesAlertSuppressionWindowRead_ForbiddenByID(t *testing.T) {
+	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return jsonResponse(http.StatusForbidden, `{"title":"Forbidden","detail":"account group not found"}`), nil
+	})
+	d := schema.TestResourceDataRaw(t, dataSourceThousandEyesAlertSuppressionWindow().Schema, map[string]interface{}{
+		"window_id": "2411",
+	})
+
+	err := dataSourceThousandEyesAlertSuppressionWindowRead(d, newAlertSuppressionWindowTestClient(transport, "account-group-456"))
+	if err == nil {
+		t.Fatal("expected a 403 response to return an error")
+	}
+	if isAlertSuppressionWindowNotFound(err) {
+		t.Fatalf("403 must not be treated as a missing window, got %v", err)
+	}
+	if strings.Contains(err.Error(), `unable to locate an alert suppression window with ID "2411"`) {
+		t.Fatalf("403 must not be rewritten as a missing-window lookup, got %v", err)
+	}
+}
+
 func TestDataSourceThousandEyesAlertSuppressionWindowSchemaRequiresSelector(t *testing.T) {
 	r := dataSourceThousandEyesAlertSuppressionWindow()
 	if err := r.InternalValidate(r.Schema, false); err != nil {
