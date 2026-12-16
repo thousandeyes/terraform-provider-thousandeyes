@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/resource"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
@@ -226,6 +227,52 @@ func TestAlertSuppressionWindowTestAssociationUpdateRollsBackWhenSourceWindowUpd
 	require.Equal(t, "managed-test", refreshed.Attributes["test_id"])
 }
 
+func TestAlertSuppressionWindowTestAssociationApplyRestoresStateWhenDestinationAddFails(t *testing.T) {
+	store := newAlertSuppressionWindowStore(aswTestAID)
+	store.failPutIDs = map[string]bool{"2422": true}
+	store.put(newAlertSuppressionWindowState("2411", "Window A", []string{"keep-a", "managed-test"}))
+	store.put(newAlertSuppressionWindowState("2422", "Window B", []string{"keep-b"}))
+	apiClient := newAlertSuppressionWindowTestClient(store.roundTrip(t), aswTestAID)
+	r := resourceAlertSuppressionWindowTestAssociation()
+
+	state, diags := applyAlertSuppressionWindowTestAssociationUpdate(t, r, map[string]interface{}{
+		"window_id": "2411",
+		"test_id":   "managed-test",
+	}, map[string]interface{}{
+		"window_id": "2422",
+		"test_id":   "managed-test",
+	}, apiClient)
+	require.True(t, diags.HasError(), "expected destination add failure")
+	require.NotNil(t, state)
+	require.Equal(t, "2411:managed-test", state.ID)
+	require.Equal(t, "2411", state.Attributes["window_id"])
+	require.Equal(t, "managed-test", state.Attributes["test_id"])
+	require.Equal(t, []string{"keep-a", "managed-test"}, store.mustGet("2411").TestIDs)
+	require.Equal(t, []string{"keep-b"}, store.mustGet("2422").TestIDs)
+}
+
+func TestAlertSuppressionWindowTestAssociationApplyRestoresStateWhenSameWindowReplacementFails(t *testing.T) {
+	store := newAlertSuppressionWindowStore(aswTestAID)
+	store.failPutIDs = map[string]bool{"2411": true}
+	store.put(newAlertSuppressionWindowState("2411", aswDefaultName, []string{"keep-a", "managed-test"}))
+	apiClient := newAlertSuppressionWindowTestClient(store.roundTrip(t), aswTestAID)
+	r := resourceAlertSuppressionWindowTestAssociation()
+
+	state, diags := applyAlertSuppressionWindowTestAssociationUpdate(t, r, map[string]interface{}{
+		"window_id": "2411",
+		"test_id":   "managed-test",
+	}, map[string]interface{}{
+		"window_id": "2411",
+		"test_id":   "replacement-test",
+	}, apiClient)
+	require.True(t, diags.HasError(), "expected same-window replacement failure")
+	require.NotNil(t, state)
+	require.Equal(t, "2411:managed-test", state.ID)
+	require.Equal(t, "2411", state.Attributes["window_id"])
+	require.Equal(t, "managed-test", state.Attributes["test_id"])
+	require.Equal(t, []string{"keep-a", "managed-test"}, store.mustGet("2411").TestIDs)
+}
+
 func TestAlertSuppressionWindowTestAssociationParallelAddsPreserveExistingAndNewAssociations(t *testing.T) {
 	store := newAlertSuppressionWindowStore(aswTestAID)
 	store.put(newAlertSuppressionWindowState("2411", aswDefaultName, []string{"existing-test"}))
@@ -260,6 +307,65 @@ func TestAlertSuppressionWindowTestAssociationParallelAddsPreserveExistingAndNew
 	store.assertUnchangedSettings(t, "2411")
 }
 
+func TestAlertSuppressionWindowTestAssociationParallelAddsShareLockWhenAidIsOmittedAndExplicit(t *testing.T) {
+	store := newAlertSuppressionWindowStore(aswTestAID)
+	store.ignoreAid = true
+	store.put(newAlertSuppressionWindowState("2411", aswDefaultName, []string{"existing-test"}))
+	transport := store.roundTrip(t)
+	wrapped := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodGet {
+			time.Sleep(25 * time.Millisecond)
+		}
+		return transport.RoundTrip(r)
+	})
+	defaultClient := newAlertSuppressionWindowTestClient(wrapped, "")
+	explicitClient := newAlertSuppressionWindowTestClient(wrapped, aswTestAID)
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_, _, err := addTestToAlertSuppressionWindow(defaultClient, "2411", "managed-a")
+		errs <- err
+	}()
+	go func() {
+		defer wg.Done()
+		_, _, err := addTestToAlertSuppressionWindow(explicitClient, "2411", "managed-b")
+		errs <- err
+	}()
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		require.NoError(t, err)
+	}
+	got := store.mustGet("2411").TestIDs
+	if !stringSlicesEqualUnordered(got, []string{"existing-test", "managed-a", "managed-b"}) {
+		t.Fatalf("expected existing and both new associations to remain, got %v", got)
+	}
+	store.assertUnchangedSettings(t, "2411")
+}
+
+func TestAlertSuppressionWindowLockKeyUsesAPIEndpointAndWindowID(t *testing.T) {
+	defaultClient := newAlertSuppressionWindowTestClient(nil, "")
+	explicitClient := newAlertSuppressionWindowTestClient(nil, aswTestAID)
+	defaultKey := alertSuppressionWindowLockKey(apiEndpointFromClient(defaultClient), "2411")
+	explicitKey := alertSuppressionWindowLockKey(apiEndpointFromClient(explicitClient), "2411")
+	if defaultKey != explicitKey {
+		t.Fatalf("default and explicit account-group clients must share a lock, got %q and %q", defaultKey, explicitKey)
+	}
+
+	otherClient := newAlertSuppressionWindowTestClient(nil, aswTestAID)
+	otherClient.GetConfig().ServerURL = "https://other.example.test/v7"
+	otherKey := alertSuppressionWindowLockKey(apiEndpointFromClient(otherClient), "2411")
+	if otherKey == defaultKey {
+		t.Fatal("clients for different API endpoints must not share a lock")
+	}
+	if alertSuppressionWindowLockKey(apiEndpointFromClient(defaultClient), "2422") == defaultKey {
+		t.Fatal("different windows must not share a lock")
+	}
+}
+
 func TestAlertSuppressionWindowTestAssociationReadKeepsStateOnForbidden(t *testing.T) {
 	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		return jsonResponse(http.StatusForbidden, `{"title":"Forbidden","detail":"account group not found"}`), nil
@@ -280,6 +386,37 @@ func TestAlertSuppressionWindowTestAssociationReadKeepsStateOnForbidden(t *testi
 	if data.Id() != "2411:managed-test" {
 		t.Fatalf("expected state to be retained on 403, got ID %q", data.Id())
 	}
+}
+
+func TestAlertSuppressionWindowTestAssociationReadKeepsStateOnEmptyWindow(t *testing.T) {
+	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return jsonResponse(http.StatusOK, "null"), nil
+	})
+	apiClient := newAlertSuppressionWindowTestClient(transport, aswTestAID)
+	r := resourceAlertSuppressionWindowTestAssociation()
+	data := schema.TestResourceDataRaw(t, r.Schema, map[string]interface{}{
+		"window_id": "2411",
+		"test_id":   "managed-test",
+	})
+	data.SetId("2411:managed-test")
+
+	err := resourceAlertSuppressionWindowTestAssociationRead(data, apiClient)
+	if err == nil || !strings.Contains(err.Error(), "empty response") {
+		t.Fatalf("expected empty window response to return an error, got %v", err)
+	}
+	if data.Id() != "2411:managed-test" {
+		t.Fatalf("expected state to be retained on an empty window, got ID %q", data.Id())
+	}
+	require.Equal(t, "2411", data.Get("window_id"))
+	require.Equal(t, "managed-test", data.Get("test_id"))
+
+	prior := data.State()
+	refreshed, diags := r.RefreshWithoutUpgrade(context.Background(), prior, apiClient)
+	require.True(t, diags.HasError(), "expected refresh to fail when the window body is empty")
+	require.NotNil(t, refreshed)
+	require.Equal(t, "2411:managed-test", refreshed.ID)
+	require.Equal(t, "2411", refreshed.Attributes["window_id"])
+	require.Equal(t, "managed-test", refreshed.Attributes["test_id"])
 }
 
 func TestAlertSuppressionWindowTestAssociationPreservesDuplicateUnrelatedTests(t *testing.T) {
@@ -716,6 +853,18 @@ func checkAlertSuppressionWindowHasNoTests(windowID string, testIDs ...string) e
 	return nil
 }
 
+func applyAlertSuppressionWindowTestAssociationUpdate(t *testing.T, r *schema.Resource, priorConfig, nextConfig map[string]interface{}, meta interface{}) (*terraform.InstanceState, diag.Diagnostics) {
+	t.Helper()
+	ctx := context.Background()
+	prior := schema.TestResourceDataRaw(t, r.Schema, priorConfig)
+	prior.SetId(alertSuppressionWindowTestAssociationID(priorConfig["window_id"].(string), priorConfig["test_id"].(string)))
+	diff, err := r.Diff(ctx, prior.State(), terraform.NewResourceConfigRaw(nextConfig), meta)
+	require.NoError(t, err)
+	require.NotNil(t, diff)
+	require.False(t, diff.Empty(), "expected an update plan")
+	return r.Apply(ctx, prior.State(), diff, meta)
+}
+
 func stringSlicesEqualUnordered(a, b []string) bool {
 	if len(a) != len(b) {
 		return false
@@ -751,6 +900,7 @@ type alertSuppressionWindowStore struct {
 	lastPuts       map[string]alertSuppressionWindowPutPayload
 	omitTestsOnGet bool
 	failPutIDs     map[string]bool
+	ignoreAid      bool
 }
 
 func newAlertSuppressionWindowStore(aid string) *alertSuppressionWindowStore {
@@ -834,8 +984,10 @@ func (s *alertSuppressionWindowStore) assertUnchangedSettings(t *testing.T, id s
 func (s *alertSuppressionWindowStore) roundTrip(t *testing.T) roundTripFunc {
 	t.Helper()
 	return func(r *http.Request) (*http.Response, error) {
-		if got := r.URL.Query().Get("aid"); got != s.aid {
-			t.Errorf("expected account-group scoping aid=%q, got %q", s.aid, got)
+		if !s.ignoreAid {
+			if got := r.URL.Query().Get("aid"); got != s.aid {
+				t.Errorf("expected account-group scoping aid=%q, got %q", s.aid, got)
+			}
 		}
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == alertSuppressionWindowListPath:

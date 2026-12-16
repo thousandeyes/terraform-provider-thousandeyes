@@ -66,20 +66,19 @@ var alertSuppressionWindowLocks = alertSuppressionWindowLockSet{
 	locks: map[string]*alertSuppressionWindowKeyedLock{},
 }
 
-func accountGroupIDFromClient(apiClient *client.APIClient) string {
-	if apiClient == nil || apiClient.GetConfig() == nil || apiClient.GetConfig().Context == nil {
+func apiEndpointFromClient(apiClient *client.APIClient) string {
+	if apiClient == nil || apiClient.GetConfig() == nil {
 		return ""
 	}
-	aid, _ := apiClient.GetConfig().Context.Value(accountGroupIdKey).(string)
-	return aid
+	return strings.TrimRight(apiClient.GetConfig().ServerURL, "/")
 }
 
-func alertSuppressionWindowLockKey(aid, windowID string) string {
-	return aid + "\x00" + windowID
+func alertSuppressionWindowLockKey(endpoint, windowID string) string {
+	return endpoint + "\x00" + windowID
 }
 
 func lockAlertSuppressionWindows(apiClient *client.APIClient, windowIDs ...string) func() {
-	aid := accountGroupIDFromClient(apiClient)
+	endpoint := apiEndpointFromClient(apiClient)
 	unique := make([]string, 0, len(windowIDs))
 	seen := make(map[string]struct{}, len(windowIDs))
 	for _, windowID := range windowIDs {
@@ -97,7 +96,7 @@ func lockAlertSuppressionWindows(apiClient *client.APIClient, windowIDs ...strin
 	held := make([]*alertSuppressionWindowKeyedLock, 0, len(unique))
 	keys := make([]string, 0, len(unique))
 	for _, windowID := range unique {
-		key := alertSuppressionWindowLockKey(aid, windowID)
+		key := alertSuppressionWindowLockKey(endpoint, windowID)
 		alertSuppressionWindowLocks.mu.Lock()
 		entry := alertSuppressionWindowLocks.locks[key]
 		if entry == nil {
@@ -166,6 +165,9 @@ func getAlertSuppressionWindowDetail(apiClient *client.APIClient, windowID strin
 	resp, httpResp, err := req.Execute()
 	if err != nil {
 		return nil, wrapAlertSuppressionWindowAPIError(httpResp, err)
+	}
+	if resp == nil {
+		return nil, fmt.Errorf("received an empty response while reading alert suppression window %q", windowID)
 	}
 	return resp, nil
 }

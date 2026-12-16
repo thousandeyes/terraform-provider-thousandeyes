@@ -20,7 +20,7 @@ func resourceAlertSuppressionWindowTestAssociation() *schema.Resource {
 		Importer: &schema.ResourceImporter{
 			StateContext: resourceAlertSuppressionWindowTestAssociationImport,
 		},
-		Description: "Manages a single test association on an existing alert suppression window.\n\nThis resource does not create or delete the window. It looks up the window in the configured account group, then adds or removes only the managed test ID.\n\nApply reads the current window first and writes the existing schedule, settings, and unrelated test associations back with the managed test change. Associations made outside Terraform for other tests are preserved. Removing this resource unassigns only the managed test.\n\nUpdates to the same window in one process are serialized per account group and window so parallel resources keep each other's associations. Separate Terraform processes can still overwrite each other.\n\nChanging window_id adds the test to the new window and then removes it from the old window. That cross-window update is not atomic. If the move fails after a successful add, the provider rolls back the destination and keeps the original resource ID and attributes.\n\nThe resource ID is window_id:test_id. ThousandEyes window IDs and test IDs do not contain colons.",
+		Description: "Manages a single test association on an existing alert suppression window.\n\nThis resource does not create or delete the window. It looks up the window in the configured account group, then adds or removes only the managed test ID.\n\nApply reads the current window first and writes the existing schedule, settings, and unrelated test associations back with the managed test change. Associations made outside Terraform for other tests are preserved. Removing this resource unassigns only the managed test.\n\nUpdates to the same window in one process are serialized per API endpoint and window so parallel resources keep each other's associations, including when one configuration omits account_group_id and another explicitly selects that same group. Separate Terraform processes can still overwrite each other.\n\nChanging window_id adds the test to the new window and then removes it from the old window. That cross-window update is not atomic. If the destination add, same-window replacement, or source removal fails, the provider keeps the original resource ID and attributes. If the move fails after a successful add, the provider also rolls back the destination.\n\nThe resource ID is window_id:test_id. ThousandEyes window IDs and test IDs do not contain colons.",
 	}
 }
 
@@ -93,9 +93,7 @@ func resourceAlertSuppressionWindowTestAssociationRead(d *schema.ResourceData, m
 		return err
 	}
 	if window == nil {
-		log.Printf("[INFO] Alert suppression window %s was empty, removing test association from state", windowID)
-		d.SetId("")
-		return nil
+		return fmt.Errorf("received an empty response while reading alert suppression window %q", windowID)
 	}
 	contains, err := alertSuppressionWindowContainsTest(window, testID)
 	if err != nil {
@@ -132,7 +130,7 @@ func resourceAlertSuppressionWindowTestAssociationUpdate(d *schema.ResourceData,
 	if oldWindowID == newWindowID {
 		if oldTestID != newTestID {
 			if _, err := replaceTestOnAlertSuppressionWindow(apiClient, newWindowID, oldTestID, newTestID); err != nil {
-				return err
+				return restoreAlertSuppressionWindowTestAssociationStateOnError(d, oldWindowID, oldTestID, err)
 			}
 		}
 	} else {
@@ -140,7 +138,7 @@ func resourceAlertSuppressionWindowTestAssociationUpdate(d *schema.ResourceData,
 		defer unlock()
 		_, added, err := addTestToAlertSuppressionWindowLocked(apiClient, newWindowID, newTestID)
 		if err != nil {
-			return err
+			return restoreAlertSuppressionWindowTestAssociationStateOnError(d, oldWindowID, oldTestID, err)
 		}
 		if _, err := removeTestFromAlertSuppressionWindowLocked(apiClient, oldWindowID, oldTestID); err != nil && !isAlertSuppressionWindowNotFound(err) {
 			if added {
@@ -148,10 +146,7 @@ func resourceAlertSuppressionWindowTestAssociationUpdate(d *schema.ResourceData,
 					log.Printf("[WARN] Rollback failed for alert suppression window test association %s: %v", d.Id(), rollbackErr)
 				}
 			}
-			if restoreErr := restoreAlertSuppressionWindowTestAssociationState(d, oldWindowID, oldTestID); restoreErr != nil {
-				return fmt.Errorf("%v; also failed to restore prior state: %w", err, restoreErr)
-			}
-			return err
+			return restoreAlertSuppressionWindowTestAssociationStateOnError(d, oldWindowID, oldTestID, err)
 		}
 	}
 
@@ -199,4 +194,11 @@ func restoreAlertSuppressionWindowTestAssociationState(d *schema.ResourceData, w
 	}
 	d.SetId(alertSuppressionWindowTestAssociationID(windowID, testID))
 	return nil
+}
+
+func restoreAlertSuppressionWindowTestAssociationStateOnError(d *schema.ResourceData, windowID, testID string, err error) error {
+	if restoreErr := restoreAlertSuppressionWindowTestAssociationState(d, windowID, testID); restoreErr != nil {
+		return fmt.Errorf("%v; also failed to restore prior state: %w", err, restoreErr)
+	}
+	return err
 }
