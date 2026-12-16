@@ -1,0 +1,241 @@
+package thousandeyes
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/alerts"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/client"
+)
+
+const alertSuppressionWindowTestAssociationIDSeparator = ":"
+
+func alertSuppressionWindowsAPI(apiClient *client.APIClient) *alerts.AlertSuppressionWindowsAPIService {
+	return (*alerts.AlertSuppressionWindowsAPIService)(&apiClient.Common)
+}
+
+func listAlertSuppressionWindows(apiClient *client.APIClient) (*alerts.AlertSuppressionWindows, error) {
+	req := alertSuppressionWindowsAPI(apiClient).GetAlertSuppressionWindows()
+	req = SetAidFromContext(apiClient.GetConfig().Context, req)
+	resp, _, err := req.Execute()
+	return resp, err
+}
+
+func listConfiguredAlertSuppressionWindows(apiClient *client.APIClient) ([]alerts.AlertSuppressionWindow, error) {
+	windows, err := listAlertSuppressionWindows(apiClient)
+	if err != nil {
+		return nil, err
+	}
+	if windows == nil {
+		return nil, fmt.Errorf("received an empty response while looking up an alert suppression window")
+	}
+	return windows.GetAlertSuppressionWindows(), nil
+}
+
+func getAlertSuppressionWindow(apiClient *client.APIClient, windowID string) (*alerts.AlertSuppressionWindowDetail, error) {
+	return getAlertSuppressionWindowDetail(apiClient, windowID, true)
+}
+
+func getAlertSuppressionWindowIdentity(apiClient *client.APIClient, windowID string) (*alerts.AlertSuppressionWindowDetail, error) {
+	return getAlertSuppressionWindowDetail(apiClient, windowID, false)
+}
+
+func getAlertSuppressionWindowDetail(apiClient *client.APIClient, windowID string, expandTests bool) (*alerts.AlertSuppressionWindowDetail, error) {
+	req := alertSuppressionWindowsAPI(apiClient).GetAlertSuppressionWindow(windowID)
+	if expandTests {
+		req = req.Expand(knownExpandAlertTestOptions())
+	}
+	req = SetAidFromContext(apiClient.GetConfig().Context, req)
+	resp, _, err := req.Execute()
+	return resp, err
+}
+
+func updateAlertSuppressionWindow(apiClient *client.APIClient, windowID string, request alerts.AlertSuppressionWindowRequest) (*alerts.AlertSuppressionWindowDetail, error) {
+	req := alertSuppressionWindowsAPI(apiClient).UpdateAlertSuppressionWindow(windowID).AlertSuppressionWindowRequest(request).Expand(knownExpandAlertTestOptions())
+	req = SetAidFromContext(apiClient.GetConfig().Context, req)
+	resp, _, err := req.Execute()
+	return resp, err
+}
+
+func alertSuppressionWindowTestIDs(window *alerts.AlertSuppressionWindowDetail) ([]string, error) {
+	if window == nil {
+		return nil, fmt.Errorf("received an empty alert suppression window")
+	}
+	if !window.HasTests() {
+		return nil, fmt.Errorf("alert suppression window %q did not include expanded tests", window.GetAlertSuppressionWindowId())
+	}
+	tests := window.GetTests()
+	ids := make([]string, 0, len(tests))
+	for _, test := range tests {
+		id := test.GetTestId()
+		if id == "" {
+			continue
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+
+func alertSuppressionWindowContainsTest(window *alerts.AlertSuppressionWindowDetail, testID string) (bool, error) {
+	ids, err := alertSuppressionWindowTestIDs(window)
+	if err != nil {
+		return false, err
+	}
+	for _, id := range ids {
+		if id == testID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func addAlertSuppressionWindowTestID(testIDs []string, testID string) []string {
+	if testID == "" {
+		return copyStringSlice(testIDs)
+	}
+	for _, id := range testIDs {
+		if id == testID {
+			return copyStringSlice(testIDs)
+		}
+	}
+	return append(copyStringSlice(testIDs), testID)
+}
+
+func removeAlertSuppressionWindowTestID(testIDs []string, testID string) []string {
+	out := make([]string, 0, len(testIDs))
+	for _, id := range testIDs {
+		if id == testID {
+			continue
+		}
+		out = append(out, id)
+	}
+	return out
+}
+
+func copyStringSlice(values []string) []string {
+	if values == nil {
+		return []string{}
+	}
+	out := make([]string, len(values))
+	copy(out, values)
+	return out
+}
+
+func alertSuppressionWindowRequestFromDetail(window *alerts.AlertSuppressionWindowDetail, testIDs []string) alerts.AlertSuppressionWindowRequest {
+	request := alerts.AlertSuppressionWindowRequest{
+		TestIds: copyStringSlice(testIDs),
+	}
+	if window == nil {
+		return request
+	}
+	if name, ok := window.GetNameOk(); ok && name != nil {
+		request.SetName(*name)
+	}
+	if isEnabled, ok := window.GetIsEnabledOk(); ok && isEnabled != nil {
+		request.SetIsEnabled(*isEnabled)
+	}
+	if startDate, ok := window.GetStartDateOk(); ok && startDate != nil {
+		request.SetStartDate(*startDate)
+	}
+	if duration, ok := window.GetDurationOk(); ok && duration != nil {
+		request.SetDuration(*duration)
+	}
+	if repeat, ok := window.GetRepeatOk(); ok && repeat != nil {
+		request.SetRepeat(*repeat)
+	}
+	if endRepeat, ok := window.GetEndRepeatOk(); ok && endRepeat != nil {
+		request.SetEndRepeat(*endRepeat)
+	}
+	return request
+}
+
+func addTestToAlertSuppressionWindow(apiClient *client.APIClient, windowID, testID string) (*alerts.AlertSuppressionWindowDetail, bool, error) {
+	window, err := getAlertSuppressionWindow(apiClient, windowID)
+	if err != nil {
+		return nil, false, err
+	}
+	if window == nil {
+		return nil, false, fmt.Errorf("received an empty response while reading alert suppression window %q", windowID)
+	}
+	current, err := alertSuppressionWindowTestIDs(window)
+	if err != nil {
+		return nil, false, err
+	}
+	if stringSliceContains(current, testID) {
+		return window, false, nil
+	}
+	testIDs := addAlertSuppressionWindowTestID(current, testID)
+	updated, err := updateAlertSuppressionWindow(apiClient, windowID, alertSuppressionWindowRequestFromDetail(window, testIDs))
+	return updated, err == nil, err
+}
+
+func removeTestFromAlertSuppressionWindow(apiClient *client.APIClient, windowID, testID string) (*alerts.AlertSuppressionWindowDetail, error) {
+	window, err := getAlertSuppressionWindow(apiClient, windowID)
+	if err != nil {
+		return nil, err
+	}
+	if window == nil {
+		return nil, fmt.Errorf("received an empty response while reading alert suppression window %q", windowID)
+	}
+	current, err := alertSuppressionWindowTestIDs(window)
+	if err != nil {
+		return nil, err
+	}
+	if !stringSliceContains(current, testID) {
+		return window, nil
+	}
+	testIDs := removeAlertSuppressionWindowTestID(current, testID)
+	return updateAlertSuppressionWindow(apiClient, windowID, alertSuppressionWindowRequestFromDetail(window, testIDs))
+}
+
+func replaceTestOnAlertSuppressionWindow(apiClient *client.APIClient, windowID, oldTestID, newTestID string) (*alerts.AlertSuppressionWindowDetail, error) {
+	window, err := getAlertSuppressionWindow(apiClient, windowID)
+	if err != nil {
+		return nil, err
+	}
+	if window == nil {
+		return nil, fmt.Errorf("received an empty response while reading alert suppression window %q", windowID)
+	}
+	current, err := alertSuppressionWindowTestIDs(window)
+	if err != nil {
+		return nil, err
+	}
+	testIDs := addAlertSuppressionWindowTestID(removeAlertSuppressionWindowTestID(current, oldTestID), newTestID)
+	if stringSlicesEqual(current, testIDs) {
+		return window, nil
+	}
+	return updateAlertSuppressionWindow(apiClient, windowID, alertSuppressionWindowRequestFromDetail(window, testIDs))
+}
+
+func stringSliceContains(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}
+
+func stringSlicesEqual(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func alertSuppressionWindowTestAssociationID(windowID, testID string) string {
+	return windowID + alertSuppressionWindowTestAssociationIDSeparator + testID
+}
+
+func parseAlertSuppressionWindowTestAssociationID(id string) (string, string, error) {
+	windowID, testID, ok := strings.Cut(id, alertSuppressionWindowTestAssociationIDSeparator)
+	if !ok || windowID == "" || testID == "" {
+		return "", "", fmt.Errorf("unexpected ID %q; expected format window_id:test_id", id)
+	}
+	return windowID, testID, nil
+}

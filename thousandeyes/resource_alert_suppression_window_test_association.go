@@ -1,0 +1,181 @@
+package thousandeyes
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/thousandeyes/terraform-provider-thousandeyes/thousandeyes/schemas"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/client"
+)
+
+func resourceAlertSuppressionWindowTestAssociation() *schema.Resource {
+	return &schema.Resource{
+		Schema: schemas.AlertSuppressionWindowTestAssociationSchema,
+		Create: resourceAlertSuppressionWindowTestAssociationCreate,
+		Read:   resourceAlertSuppressionWindowTestAssociationRead,
+		Update: resourceAlertSuppressionWindowTestAssociationUpdate,
+		Delete: resourceAlertSuppressionWindowTestAssociationDelete,
+		Importer: &schema.ResourceImporter{
+			StateContext: resourceAlertSuppressionWindowTestAssociationImport,
+		},
+		Description: "Manages a single test association on an existing alert suppression window.\n\nThis resource does not create or delete the window. It looks up the window in the configured account group, then adds or removes only the managed test ID.\n\nApply reads the current window first and writes the existing schedule, settings, and unrelated test associations back with the managed test change. Associations made outside Terraform for other tests are preserved. Removing this resource unassigns only the managed test.\n\nA GET-then-PUT update is not atomic: concurrent changes to the same window can be overwritten. Do not manage the same window with more than one of these resources in the same configuration; last write wins.\n\nChanging window_id adds the test to the new window and then removes it from the old window. That cross-window update is not atomic.\n\nThe resource ID is window_id:test_id. ThousandEyes window IDs and test IDs do not contain colons.",
+	}
+}
+
+func resourceAlertSuppressionWindowTestAssociationImport(_ context.Context, d *schema.ResourceData, m interface{}) ([]*schema.ResourceData, error) {
+	windowID, testID, err := parseAlertSuppressionWindowTestAssociationID(d.Id())
+	if err != nil {
+		return nil, err
+	}
+
+	apiClient := m.(*client.APIClient)
+	window, err := getAlertSuppressionWindow(apiClient, windowID)
+	if err != nil {
+		if IsNotFoundError(err) {
+			return nil, fmt.Errorf("cannot import alert suppression window test association %s:%s: unable to locate an alert suppression window with ID %q in the configured account group", windowID, testID, windowID)
+		}
+		return nil, err
+	}
+	if window == nil {
+		return nil, fmt.Errorf("cannot import alert suppression window test association %s:%s: received an empty response while reading alert suppression window %q", windowID, testID, windowID)
+	}
+	contains, err := alertSuppressionWindowContainsTest(window, testID)
+	if err != nil {
+		return nil, err
+	}
+	if !contains {
+		return nil, fmt.Errorf("cannot import alert suppression window test association %s:%s: the test is not associated with the window", windowID, testID)
+	}
+
+	if err := d.Set("window_id", windowID); err != nil {
+		return nil, err
+	}
+	if err := d.Set("test_id", testID); err != nil {
+		return nil, err
+	}
+	d.SetId(alertSuppressionWindowTestAssociationID(windowID, testID))
+	return []*schema.ResourceData{d}, nil
+}
+
+func resourceAlertSuppressionWindowTestAssociationCreate(d *schema.ResourceData, m interface{}) error {
+	apiClient := m.(*client.APIClient)
+	windowID := d.Get("window_id").(string)
+	testID := d.Get("test_id").(string)
+
+	log.Printf("[INFO] Creating ThousandEyes alert suppression window test association for window %s and test %s", windowID, testID)
+
+	if _, _, err := addTestToAlertSuppressionWindow(apiClient, windowID, testID); err != nil {
+		return err
+	}
+
+	d.SetId(alertSuppressionWindowTestAssociationID(windowID, testID))
+	return resourceAlertSuppressionWindowTestAssociationRead(d, m)
+}
+
+func resourceAlertSuppressionWindowTestAssociationRead(d *schema.ResourceData, m interface{}) error {
+	apiClient := m.(*client.APIClient)
+	windowID, testID, err := alertSuppressionWindowTestAssociationIDs(d)
+	if err != nil {
+		return err
+	}
+
+	log.Printf("[INFO] Reading ThousandEyes alert suppression window test association for window %s and test %s", windowID, testID)
+
+	window, err := getAlertSuppressionWindow(apiClient, windowID)
+	if err != nil {
+		if IsNotFoundError(err) {
+			log.Printf("[INFO] Alert suppression window %s not found, removing test association from state", windowID)
+			d.SetId("")
+			return nil
+		}
+		return err
+	}
+	if window == nil {
+		log.Printf("[INFO] Alert suppression window %s was empty, removing test association from state", windowID)
+		d.SetId("")
+		return nil
+	}
+	contains, err := alertSuppressionWindowContainsTest(window, testID)
+	if err != nil {
+		return err
+	}
+	if !contains {
+		log.Printf("[INFO] Test %s is not associated with alert suppression window %s, removing association from state", testID, windowID)
+		d.SetId("")
+		return nil
+	}
+
+	if err := d.Set("window_id", windowID); err != nil {
+		return err
+	}
+	if err := d.Set("test_id", testID); err != nil {
+		return err
+	}
+	d.SetId(alertSuppressionWindowTestAssociationID(windowID, testID))
+	return nil
+}
+
+func resourceAlertSuppressionWindowTestAssociationUpdate(d *schema.ResourceData, m interface{}) error {
+	apiClient := m.(*client.APIClient)
+
+	oldWindowID, oldTestID, err := parseAlertSuppressionWindowTestAssociationID(d.Id())
+	if err != nil {
+		return err
+	}
+	newWindowID := d.Get("window_id").(string)
+	newTestID := d.Get("test_id").(string)
+
+	log.Printf("[INFO] Updating ThousandEyes alert suppression window test association from window %s test %s to window %s test %s", oldWindowID, oldTestID, newWindowID, newTestID)
+
+	if oldWindowID == newWindowID {
+		if oldTestID != newTestID {
+			if _, err := replaceTestOnAlertSuppressionWindow(apiClient, newWindowID, oldTestID, newTestID); err != nil {
+				return err
+			}
+		}
+	} else {
+		_, added, err := addTestToAlertSuppressionWindow(apiClient, newWindowID, newTestID)
+		if err != nil {
+			return err
+		}
+		if _, err := removeTestFromAlertSuppressionWindow(apiClient, oldWindowID, oldTestID); err != nil && !IsNotFoundError(err) {
+			if added {
+				if _, rollbackErr := removeTestFromAlertSuppressionWindow(apiClient, newWindowID, newTestID); rollbackErr != nil {
+					log.Printf("[WARN] Rollback failed for alert suppression window test association %s: %v", d.Id(), rollbackErr)
+				}
+			}
+			return err
+		}
+	}
+
+	d.SetId(alertSuppressionWindowTestAssociationID(newWindowID, newTestID))
+	return resourceAlertSuppressionWindowTestAssociationRead(d, m)
+}
+
+func resourceAlertSuppressionWindowTestAssociationDelete(d *schema.ResourceData, m interface{}) error {
+	apiClient := m.(*client.APIClient)
+	windowID, testID, err := alertSuppressionWindowTestAssociationIDs(d)
+	if err != nil {
+		return err
+	}
+
+	log.Printf("[INFO] Deleting ThousandEyes alert suppression window test association for window %s and test %s", windowID, testID)
+
+	if _, err := removeTestFromAlertSuppressionWindow(apiClient, windowID, testID); err != nil && !IsNotFoundError(err) {
+		return err
+	}
+
+	d.SetId("")
+	return nil
+}
+
+func alertSuppressionWindowTestAssociationIDs(d *schema.ResourceData) (string, string, error) {
+	windowID := d.Get("window_id").(string)
+	testID := d.Get("test_id").(string)
+	if windowID != "" && testID != "" {
+		return windowID, testID, nil
+	}
+	return parseAlertSuppressionWindowTestAssociationID(d.Id())
+}
