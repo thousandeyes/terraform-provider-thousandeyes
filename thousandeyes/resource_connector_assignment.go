@@ -69,10 +69,14 @@ func resourceConnectorAssignmentRead(d *schema.ResourceData, m interface{}) erro
 	if connectorID == "" {
 		connectorID = d.Id()
 	}
+	connectorType := d.Get("connector_type").(string)
+	if connectorType == "" {
+		connectorType = connectorTypeGeneric
+	}
 
 	log.Printf("[INFO] Reading ThousandEyes Connector Assignment for connector %s", connectorID)
 
-	items, response, err := getConnectorOperations(apiClient, d.Get("connector_type").(string), connectorID)
+	items, response, err := getConnectorOperations(apiClient, connectorType, connectorID)
 	if err != nil {
 		if response != nil && response.StatusCode == http.StatusNotFound {
 			log.Printf("[INFO] Connector %s not found, removing connector assignment from state", connectorID)
@@ -83,6 +87,9 @@ func resourceConnectorAssignmentRead(d *schema.ResourceData, m interface{}) erro
 	}
 
 	if err := d.Set("connector_id", connectorID); err != nil {
+		return err
+	}
+	if err := d.Set("connector_type", connectorType); err != nil {
 		return err
 	}
 	if err := d.Set("operation_ids", items); err != nil {

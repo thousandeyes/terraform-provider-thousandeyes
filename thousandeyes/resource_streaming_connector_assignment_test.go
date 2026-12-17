@@ -56,6 +56,32 @@ func TestConnectorAssignmentImportRefresh(t *testing.T) {
 	}
 }
 
+func TestGenericConnectorAssignmentApplyAndImportStateMatch(t *testing.T) {
+	ctx := context.Background()
+	resource := resourceConnectorAssignment()
+	config := terraform.NewResourceConfigRaw(map[string]interface{}{
+		"connector_id": "connector-id", "operation_ids": []interface{}{"operation-id"},
+	})
+	apiClient := newStreamingConnectorTestClient(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		require.Contains(t, []string{http.MethodPut, http.MethodGet}, req.Method)
+		require.Equal(t, "/v7/connectors/generic/connector-id/operations", req.URL.Path)
+		return jsonResponse(http.StatusOK, `{"items":["operation-id"]}`), nil
+	}))
+
+	diff, err := resource.Diff(ctx, nil, config, apiClient)
+	require.NoError(t, err)
+	created, diagnostics := resource.Apply(ctx, nil, diff, apiClient)
+	require.False(t, diagnostics.HasError(), "%v", diagnostics)
+
+	importData := schema.TestResourceDataRaw(t, resource.Schema, nil)
+	importData.SetId("connector-id")
+	imported, err := resource.Importer.StateContext(ctx, importData, apiClient)
+	require.NoError(t, err)
+	require.Len(t, imported, 1)
+	require.Equal(t, imported[0].State().Attributes, created.Attributes)
+	require.Equal(t, connectorTypeGeneric, created.Attributes["connector_type"])
+}
+
 func TestStreamingConnectorAssignmentRemoteErrors(t *testing.T) {
 	resource := resourceConnectorAssignment()
 	for _, tc := range []struct {
