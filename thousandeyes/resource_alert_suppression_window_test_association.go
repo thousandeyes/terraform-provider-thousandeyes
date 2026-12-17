@@ -273,9 +273,3 @@ func shouldKeepOldAlertSuppressionWindowTest(oldWindowID, oldTestID, newWindowID
 	}
 	return alertSuppressionWindowAssociationRefCount(newWindowID, newTestID) > 0 || alertSuppressionWindowAssociationRefCount(oldWindowID, oldTestID) > 1
 }
-
-func resetAlertSuppressionWindowAssociationClaimsForTest() {
-	alertSuppressionWindowAssociationRefs.mu.Lock()
-	defer alertSuppressionWindowAssociationRefs.mu.Unlock()
-	alertSuppressionWindowAssociationRefs.n = map[string]int{}
-}

@@ -1085,6 +1085,12 @@ type alertSuppressionWindowStore struct {
 	ignoreAid      bool
 }
 
+func resetAlertSuppressionWindowAssociationClaimsForTest() {
+	alertSuppressionWindowAssociationRefs.mu.Lock()
+	defer alertSuppressionWindowAssociationRefs.mu.Unlock()
+	alertSuppressionWindowAssociationRefs.n = map[string]int{}
+}
+
 func newAlertSuppressionWindowStore(aid string) *alertSuppressionWindowStore {
 	resetAlertSuppressionWindowAssociationClaimsForTest()
 	return &alertSuppressionWindowStore{
