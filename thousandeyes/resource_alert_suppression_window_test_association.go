@@ -21,7 +21,7 @@ func resourceAlertSuppressionWindowTestAssociation() *schema.Resource {
 		Importer: &schema.ResourceImporter{
 			StateContext: resourceAlertSuppressionWindowTestAssociationImport,
 		},
-		Description: "Manages a single test association on an existing alert suppression window.\n\nThis resource does not create or delete the window. It looks up the window in the configured account group, then adds or removes only the managed test ID.\n\nApply reads the current window first and writes the existing schedule, settings, and unrelated test associations back with the managed test change. Associations made outside Terraform for other tests are preserved. Removing this resource unassigns only the managed test.\n\nUpdates to the same window in one process are serialized per API endpoint and window so parallel resources keep each other's associations, including when one configuration omits account_group_id and another explicitly selects that same group. If two resources on the same window exchange test_id values in one apply, the provider adds the new tests before removing old tests that are still claimed by another resource, so both associations remain. Separate Terraform processes can still overwrite each other.\n\nChanging window_id adds the test to the new window and then removes it from the old window. That cross-window update is not atomic. If the destination add, same-window replacement, or source removal fails, the provider keeps the original resource ID and attributes. If the move fails after a successful add, the provider attempts to roll back the destination. If that rollback also fails, the error includes both failures and the destination window and test IDs so the leftover association can be removed.\n\nThe resource ID is window_id:test_id. ThousandEyes window IDs and test IDs do not contain colons.",
+		Description: "Manages a single test association on an existing alert suppression window.\n\nThis resource does not create or delete the window. It looks up the window in the configured account group, then adds or removes only the managed test ID.\n\nApply reads the current window first and writes the existing schedule, settings, and unrelated test associations back with the managed test change. Associations made outside Terraform for other tests are preserved. Removing this resource unassigns only the managed test.\n\nUpdates to the same window in one process are serialized per API endpoint and window so parallel resources keep each other's associations, including when one configuration omits account_group_id and another explicitly selects that same group. If two resources exchange test_id values on the same window, or window_id values for the same test, in one apply, the provider adds the new associations before removing old ones that are still claimed by another resource, so both associations remain. Refresh in this process records existing associations so a later apply can still keep both. Destroy leaves the window association in place when another resource in this process still claims it. Separate Terraform processes can still overwrite each other.\n\nChanging window_id adds the test to the new window and then removes it from the old window unless another resource in this process still claims the source or destination association. That cross-window update is not atomic. If the destination add, same-window replacement, or source removal fails, the provider keeps the original resource ID and attributes. If the move fails after a successful add, the provider attempts to roll back the destination unless another resource still claims it. If that rollback also fails, the error includes both failures and the destination window and test IDs so the leftover association can be removed.\n\nThe resource ID is window_id:test_id. ThousandEyes window IDs and test IDs do not contain colons.",
 	}
 }
 
@@ -117,6 +117,7 @@ func resourceAlertSuppressionWindowTestAssociationRead(d *schema.ResourceData, m
 		return err
 	}
 	d.SetId(alertSuppressionWindowTestAssociationID(windowID, testID))
+	ensureAlertSuppressionWindowAssociationRef(windowID, testID)
 	return nil
 }
 
@@ -146,14 +147,16 @@ func resourceAlertSuppressionWindowTestAssociationUpdate(d *schema.ResourceData,
 		if err != nil {
 			return restoreAlertSuppressionWindowTestAssociationStateOnError(d, oldWindowID, oldTestID, err)
 		}
-		if _, err := removeTestFromAlertSuppressionWindowLocked(apiClient, oldWindowID, oldTestID); err != nil && !isAlertSuppressionWindowNotFound(err) {
-			if added {
-				if _, rollbackErr := removeTestFromAlertSuppressionWindowLocked(apiClient, newWindowID, newTestID); rollbackErr != nil {
-					log.Printf("[WARN] Rollback failed for alert suppression window test association %s: %v", d.Id(), rollbackErr)
-					err = fmt.Errorf("%v; also failed to roll back the destination association on window %q for test %q: %w", err, newWindowID, newTestID, rollbackErr)
+		if !shouldKeepOldAlertSuppressionWindowTest(oldWindowID, oldTestID, newWindowID, newTestID) {
+			if _, err := removeTestFromAlertSuppressionWindowLocked(apiClient, oldWindowID, oldTestID); err != nil && !isAlertSuppressionWindowNotFound(err) {
+				if added && alertSuppressionWindowAssociationRefCount(newWindowID, newTestID) == 0 {
+					if _, rollbackErr := removeTestFromAlertSuppressionWindowLocked(apiClient, newWindowID, newTestID); rollbackErr != nil {
+						log.Printf("[WARN] Rollback failed for alert suppression window test association %s: %v", d.Id(), rollbackErr)
+						err = fmt.Errorf("%v; also failed to roll back the destination association on window %q for test %q: %w", err, newWindowID, newTestID, rollbackErr)
+					}
 				}
+				return restoreAlertSuppressionWindowTestAssociationStateOnError(d, oldWindowID, oldTestID, err)
 			}
-			return restoreAlertSuppressionWindowTestAssociationStateOnError(d, oldWindowID, oldTestID, err)
 		}
 	}
 
@@ -170,6 +173,12 @@ func resourceAlertSuppressionWindowTestAssociationDelete(d *schema.ResourceData,
 	}
 
 	log.Printf("[INFO] Deleting ThousandEyes alert suppression window test association for window %s and test %s", windowID, testID)
+
+	if alertSuppressionWindowAssociationRefCount(windowID, testID) > 1 {
+		removeAlertSuppressionWindowAssociationRef(windowID, testID)
+		d.SetId("")
+		return nil
+	}
 
 	if _, err := removeTestFromAlertSuppressionWindow(apiClient, windowID, testID); err != nil && !isAlertSuppressionWindowNotFound(err) {
 		return err
@@ -212,9 +221,9 @@ func restoreAlertSuppressionWindowTestAssociationStateOnError(d *schema.Resource
 	return err
 }
 
-// Process-local counts of managed window_id:test_id associations. Same-window
-// replacements keep the old test when another resource in this process still
-// holds the new identity, or more than one resource still holds the old one.
+// Process-local counts of managed window_id:test_id associations. Replacements
+// keep the source association when another resource in this process still
+// holds the destination identity, or more than one resource still holds the source.
 var alertSuppressionWindowAssociationRefs = struct {
 	mu sync.Mutex
 	n  map[string]int
@@ -230,6 +239,18 @@ func addAlertSuppressionWindowAssociationRef(windowID, testID string) {
 	alertSuppressionWindowAssociationRefs.mu.Lock()
 	defer alertSuppressionWindowAssociationRefs.mu.Unlock()
 	alertSuppressionWindowAssociationRefs.n[key]++
+}
+
+func ensureAlertSuppressionWindowAssociationRef(windowID, testID string) {
+	if windowID == "" || testID == "" {
+		return
+	}
+	key := alertSuppressionWindowTestAssociationID(windowID, testID)
+	alertSuppressionWindowAssociationRefs.mu.Lock()
+	defer alertSuppressionWindowAssociationRefs.mu.Unlock()
+	if alertSuppressionWindowAssociationRefs.n[key] == 0 {
+		alertSuppressionWindowAssociationRefs.n[key] = 1
+	}
 }
 
 func removeAlertSuppressionWindowAssociationRef(windowID, testID string) {
@@ -268,7 +289,7 @@ func alertSuppressionWindowAssociationRefCount(windowID, testID string) int {
 }
 
 func shouldKeepOldAlertSuppressionWindowTest(oldWindowID, oldTestID, newWindowID, newTestID string) bool {
-	if oldWindowID != newWindowID || oldTestID == newTestID {
+	if oldWindowID == newWindowID && oldTestID == newTestID {
 		return false
 	}
 	return alertSuppressionWindowAssociationRefCount(newWindowID, newTestID) > 0 || alertSuppressionWindowAssociationRefCount(oldWindowID, oldTestID) > 1

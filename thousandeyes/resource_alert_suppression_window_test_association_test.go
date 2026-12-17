@@ -148,6 +148,96 @@ func TestAlertSuppressionWindowTestAssociationApplyExchangePreservesBothTests(t 
 	store.assertUnchangedSettings(t, "2411")
 }
 
+func TestAlertSuppressionWindowTestAssociationLifecycleCrossWindowExchangePreservesBothAssociations(t *testing.T) {
+	store := newAlertSuppressionWindowStore(aswTestAID)
+	store.put(newAlertSuppressionWindowState("2411", "Window A", []string{"keep-a"}))
+	store.put(newAlertSuppressionWindowState("2422", "Window B", []string{"keep-b"}))
+	apiClient := newAlertSuppressionWindowTestClient(store.roundTrip(t), aswTestAID)
+	r := resourceAlertSuppressionWindowTestAssociation()
+
+	dataW1 := schema.TestResourceDataRaw(t, r.Schema, map[string]interface{}{
+		"window_id": "2411",
+		"test_id":   "shared-test",
+	})
+	dataW2 := schema.TestResourceDataRaw(t, r.Schema, map[string]interface{}{
+		"window_id": "2422",
+		"test_id":   "shared-test",
+	})
+	require.NoError(t, r.Create(dataW1, apiClient))
+	require.NoError(t, r.Create(dataW2, apiClient))
+	require.Equal(t, []string{"keep-a", "shared-test"}, store.mustGet("2411").TestIDs)
+	require.Equal(t, []string{"keep-b", "shared-test"}, store.mustGet("2422").TestIDs)
+
+	require.NoError(t, dataW1.Set("window_id", "2422"))
+	require.NoError(t, r.Update(dataW1, apiClient))
+	require.Equal(t, "2422:shared-test", dataW1.Id())
+	if !stringSlicesEqualUnordered(store.mustGet("2411").TestIDs, []string{"keep-a", "shared-test"}) {
+		t.Fatalf("expected the source window to keep the test after the first half of the exchange, got %v", store.mustGet("2411").TestIDs)
+	}
+	if !stringSlicesEqualUnordered(store.mustGet("2422").TestIDs, []string{"keep-b", "shared-test"}) {
+		t.Fatalf("expected the destination window to keep the test after the first half of the exchange, got %v", store.mustGet("2422").TestIDs)
+	}
+
+	require.NoError(t, dataW2.Set("window_id", "2411"))
+	require.NoError(t, r.Update(dataW2, apiClient))
+	require.Equal(t, "2411:shared-test", dataW2.Id())
+	if !stringSlicesEqualUnordered(store.mustGet("2411").TestIDs, []string{"keep-a", "shared-test"}) {
+		t.Fatalf("expected both windows to keep the test after exchanging window_id, got window 2411 %v", store.mustGet("2411").TestIDs)
+	}
+	if !stringSlicesEqualUnordered(store.mustGet("2422").TestIDs, []string{"keep-b", "shared-test"}) {
+		t.Fatalf("expected both windows to keep the test after exchanging window_id, got window 2422 %v", store.mustGet("2422").TestIDs)
+	}
+	store.assertUnchangedSettings(t, "2411")
+	store.assertUnchangedSettings(t, "2422")
+}
+
+func TestAlertSuppressionWindowTestAssociationApplyCrossWindowExchangePreservesBothAssociations(t *testing.T) {
+	store := newAlertSuppressionWindowStore(aswTestAID)
+	store.put(newAlertSuppressionWindowState("2411", "Window A", []string{"keep-a"}))
+	store.put(newAlertSuppressionWindowState("2422", "Window B", []string{"keep-b"}))
+	apiClient := newAlertSuppressionWindowTestClient(store.roundTrip(t), aswTestAID)
+	r := resourceAlertSuppressionWindowTestAssociation()
+
+	dataW1 := schema.TestResourceDataRaw(t, r.Schema, map[string]interface{}{
+		"window_id": "2411",
+		"test_id":   "shared-test",
+	})
+	dataW2 := schema.TestResourceDataRaw(t, r.Schema, map[string]interface{}{
+		"window_id": "2422",
+		"test_id":   "shared-test",
+	})
+	require.NoError(t, r.Create(dataW1, apiClient))
+	require.NoError(t, r.Create(dataW2, apiClient))
+
+	stateW1, diags := applyAlertSuppressionWindowTestAssociationUpdate(t, r, map[string]interface{}{
+		"window_id": "2411",
+		"test_id":   "shared-test",
+	}, map[string]interface{}{
+		"window_id": "2422",
+		"test_id":   "shared-test",
+	}, apiClient)
+	require.False(t, diags.HasError(), "first half of the exchange failed: %v", diags)
+	require.Equal(t, "2422:shared-test", stateW1.ID)
+	if !stringSlicesEqualUnordered(store.mustGet("2411").TestIDs, []string{"keep-a", "shared-test"}) || !stringSlicesEqualUnordered(store.mustGet("2422").TestIDs, []string{"keep-b", "shared-test"}) {
+		t.Fatalf("expected both windows to keep the test after the first half of the exchange, got %v and %v", store.mustGet("2411").TestIDs, store.mustGet("2422").TestIDs)
+	}
+
+	stateW2, diags := applyAlertSuppressionWindowTestAssociationUpdate(t, r, map[string]interface{}{
+		"window_id": "2422",
+		"test_id":   "shared-test",
+	}, map[string]interface{}{
+		"window_id": "2411",
+		"test_id":   "shared-test",
+	}, apiClient)
+	require.False(t, diags.HasError(), "second half of the exchange failed: %v", diags)
+	require.Equal(t, "2411:shared-test", stateW2.ID)
+	if !stringSlicesEqualUnordered(store.mustGet("2411").TestIDs, []string{"keep-a", "shared-test"}) || !stringSlicesEqualUnordered(store.mustGet("2422").TestIDs, []string{"keep-b", "shared-test"}) {
+		t.Fatalf("expected both windows to keep the test after exchanging window_id, got %v and %v", store.mustGet("2411").TestIDs, store.mustGet("2422").TestIDs)
+	}
+	store.assertUnchangedSettings(t, "2411")
+	store.assertUnchangedSettings(t, "2422")
+}
+
 func TestAlertSuppressionWindowTestAssociationReplaceAfterRefreshRemovesOldTest(t *testing.T) {
 	store := newAlertSuppressionWindowStore(aswTestAID)
 	store.put(newAlertSuppressionWindowState("2411", aswDefaultName, []string{"other-test"}))
@@ -174,6 +264,85 @@ func TestAlertSuppressionWindowTestAssociationReplaceAfterRefreshRemovesOldTest(
 	store.assertUnchangedSettings(t, "2411")
 }
 
+func TestAlertSuppressionWindowTestAssociationCrossWindowExchangeAfterRefreshPreservesBothAssociations(t *testing.T) {
+	store := newAlertSuppressionWindowStore(aswTestAID)
+	store.put(newAlertSuppressionWindowState("2411", "Window A", []string{"keep-a"}))
+	store.put(newAlertSuppressionWindowState("2422", "Window B", []string{"keep-b"}))
+	apiClient := newAlertSuppressionWindowTestClient(store.roundTrip(t), aswTestAID)
+	r := resourceAlertSuppressionWindowTestAssociation()
+
+	dataW1 := schema.TestResourceDataRaw(t, r.Schema, map[string]interface{}{
+		"window_id": "2411",
+		"test_id":   "shared-test",
+	})
+	dataW2 := schema.TestResourceDataRaw(t, r.Schema, map[string]interface{}{
+		"window_id": "2422",
+		"test_id":   "shared-test",
+	})
+	require.NoError(t, r.Create(dataW1, apiClient))
+	require.NoError(t, r.Create(dataW2, apiClient))
+
+	resetAlertSuppressionWindowAssociationClaimsForTest()
+	refreshedW1 := r.Data(dataW1.State())
+	refreshedW2 := r.Data(dataW2.State())
+	require.NoError(t, r.Read(refreshedW1, apiClient))
+	require.NoError(t, r.Read(refreshedW2, apiClient))
+
+	require.NoError(t, refreshedW1.Set("window_id", "2422"))
+	require.NoError(t, r.Update(refreshedW1, apiClient))
+	require.NoError(t, refreshedW2.Set("window_id", "2411"))
+	require.NoError(t, r.Update(refreshedW2, apiClient))
+
+	if !stringSlicesEqualUnordered(store.mustGet("2411").TestIDs, []string{"keep-a", "shared-test"}) || !stringSlicesEqualUnordered(store.mustGet("2422").TestIDs, []string{"keep-b", "shared-test"}) {
+		t.Fatalf("expected both windows to keep the test after a later-apply exchange, got %v and %v", store.mustGet("2411").TestIDs, store.mustGet("2422").TestIDs)
+	}
+	store.assertUnchangedSettings(t, "2411")
+	store.assertUnchangedSettings(t, "2422")
+}
+
+func TestAlertSuppressionWindowTestAssociationDeleteKeepsAssociationWhenAnotherResourceClaimsIt(t *testing.T) {
+	store := newAlertSuppressionWindowStore(aswTestAID)
+	store.put(newAlertSuppressionWindowState("2411", aswDefaultName, []string{"keep-a", "shared-test"}))
+	apiClient := newAlertSuppressionWindowTestClient(store.roundTrip(t), aswTestAID)
+	r := resourceAlertSuppressionWindowTestAssociation()
+	data := schema.TestResourceDataRaw(t, r.Schema, map[string]interface{}{
+		"window_id": "2411",
+		"test_id":   "shared-test",
+	})
+	data.SetId("2411:shared-test")
+	addAlertSuppressionWindowAssociationRef("2411", "shared-test")
+	addAlertSuppressionWindowAssociationRef("2411", "shared-test")
+
+	require.NoError(t, r.Delete(data, apiClient))
+	require.Equal(t, "", data.Id())
+	require.Equal(t, []string{"keep-a", "shared-test"}, store.mustGet("2411").TestIDs)
+	if got := alertSuppressionWindowAssociationRefCount("2411", "shared-test"); got != 1 {
+		t.Fatalf("expected one remaining claim, got %d", got)
+	}
+}
+
+func TestAlertSuppressionWindowTestAssociationMoveSkipsSourceRemoveWhenDestinationIsClaimed(t *testing.T) {
+	store := newAlertSuppressionWindowStore(aswTestAID)
+	store.failPutIDs = map[string]bool{"2411": true}
+	store.put(newAlertSuppressionWindowState("2411", "Window A", []string{"keep-a", "shared-test"}))
+	store.put(newAlertSuppressionWindowState("2422", "Window B", []string{"keep-b"}))
+	apiClient := newAlertSuppressionWindowTestClient(store.roundTrip(t), aswTestAID)
+	r := resourceAlertSuppressionWindowTestAssociation()
+	data := schema.TestResourceDataRaw(t, r.Schema, map[string]interface{}{
+		"window_id": "2411",
+		"test_id":   "shared-test",
+	})
+	data.SetId("2411:shared-test")
+	addAlertSuppressionWindowAssociationRef("2411", "shared-test")
+	addAlertSuppressionWindowAssociationRef("2422", "shared-test")
+
+	require.NoError(t, data.Set("window_id", "2422"))
+	require.NoError(t, r.Update(data, apiClient))
+	require.Equal(t, "2422:shared-test", data.Id())
+	require.Equal(t, []string{"keep-a", "shared-test"}, store.mustGet("2411").TestIDs)
+	require.Equal(t, []string{"keep-b", "shared-test"}, store.mustGet("2422").TestIDs)
+}
+
 func TestAlertSuppressionWindowAssociationRefKeepOldForExchangeOnly(t *testing.T) {
 	resetAlertSuppressionWindowAssociationClaimsForTest()
 	t.Cleanup(resetAlertSuppressionWindowAssociationClaimsForTest)
@@ -193,6 +362,36 @@ func TestAlertSuppressionWindowAssociationRefKeepOldForExchangeOnly(t *testing.T
 	addAlertSuppressionWindowAssociationRef("2411", "managed-test")
 	if shouldKeepOldAlertSuppressionWindowTest("2411", "managed-test", "2411", "replacement-test") {
 		t.Fatal("expected a single resource replacement to drop the old test")
+	}
+
+	resetAlertSuppressionWindowAssociationClaimsForTest()
+	addAlertSuppressionWindowAssociationRef("2411", "shared-test")
+	addAlertSuppressionWindowAssociationRef("2422", "shared-test")
+	if !shouldKeepOldAlertSuppressionWindowTest("2411", "shared-test", "2422", "shared-test") {
+		t.Fatal("expected to keep the source association when another resource holds the destination window")
+	}
+
+	transferAlertSuppressionWindowAssociationRef("2411", "shared-test", "2422", "shared-test")
+	if !shouldKeepOldAlertSuppressionWindowTest("2422", "shared-test", "2411", "shared-test") {
+		t.Fatal("expected to keep the source association when more than one resource still holds it")
+	}
+
+	resetAlertSuppressionWindowAssociationClaimsForTest()
+	addAlertSuppressionWindowAssociationRef("2411", "shared-test")
+	if shouldKeepOldAlertSuppressionWindowTest("2411", "shared-test", "2422", "shared-test") {
+		t.Fatal("expected a single resource window move to drop the source association")
+	}
+
+	resetAlertSuppressionWindowAssociationClaimsForTest()
+	ensureAlertSuppressionWindowAssociationRef("2411", "managed-test")
+	ensureAlertSuppressionWindowAssociationRef("2411", "managed-test")
+	if shouldKeepOldAlertSuppressionWindowTest("2411", "managed-test", "2411", "replacement-test") {
+		t.Fatal("expected refresh not to raise the claim count")
+	}
+	ensureAlertSuppressionWindowAssociationRef("2411", "test-a")
+	ensureAlertSuppressionWindowAssociationRef("2411", "test-b")
+	if !shouldKeepOldAlertSuppressionWindowTest("2411", "test-a", "2411", "test-b") {
+		t.Fatal("expected refresh of existing associations to keep an exchange")
 	}
 }
 
