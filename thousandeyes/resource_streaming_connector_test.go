@@ -602,6 +602,37 @@ func TestOpenTelemetryConnectorRefreshMatchesMaskedHeadersByExactNameAndOccurren
 	}, data.Get("headers"))
 }
 
+func TestOpenTelemetryConnectorRefreshDetectsEmptyHeaderValue(t *testing.T) {
+	const configuredValue = "configured-header-fixture"
+	resource := resourceConnector()
+	config := map[string]interface{}{
+		"name": "collector", "type": connectorTypeOpenTelemetry, "transport": "http",
+		"target":  "https://collector.example.test/v1/metrics",
+		"headers": []interface{}{map[string]interface{}{"name": "X-Collector-Key", "value": configuredValue}},
+	}
+	data := schema.TestResourceDataRaw(t, resource.Schema, config)
+	data.SetId("collector-id")
+	apiClient := newStreamingConnectorTestClient(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		require.Equal(t, http.MethodGet, req.Method)
+		require.Equal(t, "/v7/connectors/opentelemetry/collector-id", req.URL.Path)
+		return jsonResponse(http.StatusOK, `{
+			"id":"collector-id","type":"opentelemetry","name":"collector","transport":"http",
+			"target":"https://collector.example.test/v1/metrics",
+			"headers":[{"name":"X-Collector-Key","value":""}]
+		}`), nil
+	}))
+
+	refreshed, diagnostics := resource.RefreshWithoutUpgrade(context.Background(), data.State(), apiClient)
+	require.False(t, diagnostics.HasError(), "%v", diagnostics)
+	require.Equal(t, "X-Collector-Key", refreshed.Attributes["headers.0.name"])
+	require.Empty(t, refreshed.Attributes["headers.0.value"])
+
+	diff, err := resource.Diff(context.Background(), refreshed, terraform.NewResourceConfigRaw(config), apiClient)
+	require.NoError(t, err)
+	require.Contains(t, diff.Attributes, "headers.0.value")
+	require.Equal(t, configuredValue, diff.Attributes["headers.0.value"].New)
+}
+
 func TestOpenTelemetryConnectorDoesNotLogHeaderValues(t *testing.T) {
 	const fixture = "secret-header-regression-fixture"
 	var output bytes.Buffer
