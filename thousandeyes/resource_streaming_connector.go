@@ -174,7 +174,7 @@ func validateStreamingConnector(d interface{ Get(string) interface{} }, known fu
 	switch connectorType {
 	case connectorTypeSplunkHEC:
 		if transport != "" || (known("headers") && len(d.Get("headers").([]interface{})) != 0) {
-			return fmt.Errorf("Splunk HEC connectors do not accept transport or headers")
+			return fmt.Errorf("connectors of type splunk-hec do not accept transport or headers")
 		}
 		if !known("authentication") {
 			return nil
@@ -182,7 +182,7 @@ func validateStreamingConnector(d interface{ Get(string) interface{} }, known fu
 		auth := firstAuthMap(d.Get("authentication").([]interface{}))
 		token := getAuthString(auth, "token")
 		if getAuthString(auth, "type") != splunkHECTokenAuth || token == "" {
-			return fmt.Errorf("Splunk HEC connectors require splunk-hec-token authentication with a token")
+			return fmt.Errorf("connectors of type splunk-hec require splunk-hec-token authentication with a token")
 		}
 		if create && shouldFallbackAuthField(token) {
 			return fmt.Errorf("creating a Splunk HEC connector requires an unmasked token")
@@ -340,7 +340,7 @@ func readStreamingConnector(d *schema.ResourceData, apiClient *client.APIClient)
 
 func setSplunkHECConnectorData(d *schema.ResourceData, resp *connectors.SplunkHecConnector) error {
 	if resp == nil {
-		return fmt.Errorf("Splunk HEC connector response is nil")
+		return fmt.Errorf("received nil response for Splunk HEC connector")
 	}
 	token := resp.Authentication.Token
 	prior := firstAuthMap(d.Get("authentication").([]interface{}))
