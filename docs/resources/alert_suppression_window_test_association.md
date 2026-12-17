@@ -12,7 +12,7 @@ This resource does not create or delete the window. It looks up the window in th
 
 Apply reads the current window first and writes the existing schedule, settings, and unrelated test associations back with the managed test change. Associations made outside Terraform for other tests are preserved. Removing this resource unassigns only the managed test.
 
-Updates to the same window in one process are serialized per API endpoint and window so parallel resources keep each other's associations, including when one configuration omits account_group_id and another explicitly selects that same group. Separate Terraform processes can still overwrite each other.
+Updates to the same window in one process are serialized per API endpoint and window so parallel resources keep each other's associations, including when one configuration omits account_group_id and another explicitly selects that same group. If two resources on the same window exchange test_id values in one apply, the provider adds the new tests before removing old tests that are still claimed by another resource, so both associations remain. Separate Terraform processes can still overwrite each other.
 
 Changing window_id adds the test to the new window and then removes it from the old window. That cross-window update is not atomic. If the destination add, same-window replacement, or source removal fails, the provider keeps the original resource ID and attributes. If the move fails after a successful add, the provider attempts to roll back the destination. If that rollback also fails, the error includes both failures and the destination window and test IDs so the leftover association can be removed.
 

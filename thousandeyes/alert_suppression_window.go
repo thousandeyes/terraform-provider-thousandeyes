@@ -325,13 +325,13 @@ func removeTestFromAlertSuppressionWindowLocked(apiClient *client.APIClient, win
 	return updateAlertSuppressionWindow(apiClient, windowID, alertSuppressionWindowRequestFromDetail(window, testIDs))
 }
 
-func replaceTestOnAlertSuppressionWindow(apiClient *client.APIClient, windowID, oldTestID, newTestID string) (*alerts.AlertSuppressionWindowDetail, error) {
+func replaceTestOnAlertSuppressionWindow(apiClient *client.APIClient, windowID, oldTestID, newTestID string, keepOld bool) (*alerts.AlertSuppressionWindowDetail, error) {
 	unlock := lockAlertSuppressionWindows(apiClient, windowID)
 	defer unlock()
-	return replaceTestOnAlertSuppressionWindowLocked(apiClient, windowID, oldTestID, newTestID)
+	return replaceTestOnAlertSuppressionWindowLocked(apiClient, windowID, oldTestID, newTestID, keepOld)
 }
 
-func replaceTestOnAlertSuppressionWindowLocked(apiClient *client.APIClient, windowID, oldTestID, newTestID string) (*alerts.AlertSuppressionWindowDetail, error) {
+func replaceTestOnAlertSuppressionWindowLocked(apiClient *client.APIClient, windowID, oldTestID, newTestID string, keepOld bool) (*alerts.AlertSuppressionWindowDetail, error) {
 	window, err := getAlertSuppressionWindow(apiClient, windowID)
 	if err != nil {
 		return nil, err
@@ -343,7 +343,10 @@ func replaceTestOnAlertSuppressionWindowLocked(apiClient *client.APIClient, wind
 	if err != nil {
 		return nil, err
 	}
-	testIDs := addAlertSuppressionWindowTestID(removeAlertSuppressionWindowTestID(current, oldTestID), newTestID)
+	testIDs := addAlertSuppressionWindowTestID(current, newTestID)
+	if !keepOld {
+		testIDs = removeAlertSuppressionWindowTestID(testIDs, oldTestID)
+	}
 	if stringSlicesEqual(current, testIDs) {
 		return window, nil
 	}
