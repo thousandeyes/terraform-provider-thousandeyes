@@ -14,6 +14,7 @@ import (
 	"github.com/hashicorp/go-cty/cty"
 	"github.com/thousandeyes/terraform-provider-thousandeyes/thousandeyes/schemas"
 
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/resource"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
@@ -1923,6 +1924,31 @@ func sharingTestConfig(resource *schema.Resource) map[string]interface{} {
 }
 
 var alertRulesConfigLine = regexp.MustCompile(`(?m)^\s*alert_rules\s*=.*\n`)
+var acceptanceTestNameLine = regexp.MustCompile(`(?m)^([ \t]*test_name[ \t]*=[ \t]*")([^"\r\n]+)"`)
+
+func testAccTestNameSuffix() string {
+	return " " + acctest.RandStringFromCharSet(10, acctest.CharSetAlphaNum)
+}
+
+func testAccConfigWithTestNameSuffix(t *testing.T, config, suffix string) (string, string) {
+	t.Helper()
+	match := acceptanceTestNameLine.FindStringSubmatch(config)
+	if match == nil {
+		t.Fatal("acceptance fixture must specify a literal test_name")
+	}
+	name := match[2] + suffix
+	return strings.Replace(config, match[0], match[1]+name+`"`, 1), name
+}
+
+func TestAcceptanceFixtureTestNameSuffix(t *testing.T) {
+	const config = `resource "thousandeyes_agent_to_agent" "test" {
+  test_name = "User Acceptance Test - Agent To Agent"
+  description = "User Acceptance Test - Agent To Agent"
+}`
+	updated, name := testAccConfigWithTestNameSuffix(t, config, " abc123")
+	require.Equal(t, "User Acceptance Test - Agent To Agent abc123", name)
+	require.Equal(t, strings.Replace(config, `test_name = "User Acceptance Test - Agent To Agent"`, `test_name = "User Acceptance Test - Agent To Agent abc123"`, 1), updated)
+}
 
 func testAccAlertRulesOmitted(
 	t *testing.T,
@@ -1932,8 +1958,9 @@ func testAccAlertRulesOmitted(
 	getResource func(string) (interface{}, error),
 ) {
 	t.Helper()
-	createConfig := testAccConfigWithoutAlertRules(t, "acceptance_resources/"+configDir+"/basic.tf")
-	updateConfig := testAccConfigWithoutAlertRules(t, "acceptance_resources/"+configDir+"/update.tf")
+	suffix := testAccTestNameSuffix()
+	createConfig, _ := testAccConfigWithTestNameSuffix(t, testAccConfigWithoutAlertRules(t, "acceptance_resources/"+configDir+"/basic.tf"), suffix)
+	updateConfig, _ := testAccConfigWithTestNameSuffix(t, testAccConfigWithoutAlertRules(t, "acceptance_resources/"+configDir+"/update.tf"), suffix)
 	checkDestroy := func(s *terraform.State) error {
 		return testAccCheckResourceDestroy([]ResourceType{{
 			ResourceName: resourceType,

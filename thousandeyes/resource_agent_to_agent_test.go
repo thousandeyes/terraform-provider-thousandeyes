@@ -27,7 +27,6 @@ func TestAccThousandEyesAgentToAgent(t *testing.T) {
 			resourceName:         httpResourceName,
 			checkDestroyFunction: testAccCheckAgentToAgentResourceDestroy,
 			checkCreateFunc: []resource.TestCheckFunc{
-				resource.TestCheckResourceAttr(httpResourceName, "test_name", "User Acceptance Test - Aget To Agent"),
 				resource.TestCheckResourceAttr(httpResourceName, "direction", "bidirectional"),
 				resource.TestCheckResourceAttr(httpResourceName, "protocol", "tcp"),
 				resource.TestCheckResourceAttr(httpResourceName, "interval", "120"),
@@ -35,7 +34,6 @@ func TestAccThousandEyesAgentToAgent(t *testing.T) {
 				resource.TestCheckResourceAttr(httpResourceName, "alert_rules.#", "2"),
 			},
 			checkUpdateFunc: []resource.TestCheckFunc{
-				resource.TestCheckResourceAttr(httpResourceName, "test_name", "User Acceptance Test - Aget To Agent (Updated)"),
 				resource.TestCheckResourceAttr(httpResourceName, "direction", "bidirectional"),
 				resource.TestCheckResourceAttr(httpResourceName, "protocol", "tcp"),
 				resource.TestCheckResourceAttr(httpResourceName, "interval", "300"),
@@ -48,25 +46,30 @@ func TestAccThousandEyesAgentToAgent(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
+			suffix := testAccTestNameSuffix()
+			createConfig, createName := testAccConfigWithTestNameSuffix(t, testAccThousandEyesAgentToAgentConfig(tc.createResourceFile), suffix)
+			updateConfig, updateName := testAccConfigWithTestNameSuffix(t, testAccThousandEyesAgentToAgentConfig(tc.updateResourceFile), suffix)
+			createChecks := append([]resource.TestCheckFunc{resource.TestCheckResourceAttr(tc.resourceName, "test_name", createName)}, tc.checkCreateFunc...)
+			updateChecks := append([]resource.TestCheckFunc{resource.TestCheckResourceAttr(tc.resourceName, "test_name", updateName)}, tc.checkUpdateFunc...)
 			resource.Test(t, resource.TestCase{
 				PreCheck:          func() { testAccPreCheck(t) },
 				ProviderFactories: providerFactories,
 				CheckDestroy:      tc.checkDestroyFunction,
 				Steps: []resource.TestStep{
 					{
-						Config: testAccThousandEyesAgentToAgentConfig(tc.createResourceFile),
-						Check:  resource.ComposeTestCheckFunc(tc.checkCreateFunc...),
+						Config: createConfig,
+						Check:  resource.ComposeTestCheckFunc(createChecks...),
 					},
 					{
-						Config:   testAccThousandEyesAgentToAgentConfig(tc.createResourceFile),
+						Config:   createConfig,
 						PlanOnly: true,
 					},
 					{
-						Config: testAccThousandEyesAgentToAgentConfig(tc.updateResourceFile),
-						Check:  resource.ComposeTestCheckFunc(tc.checkUpdateFunc...),
+						Config: updateConfig,
+						Check:  resource.ComposeTestCheckFunc(updateChecks...),
 					},
 					{
-						Config:   testAccThousandEyesAgentToAgentConfig(tc.updateResourceFile),
+						Config:   updateConfig,
 						PlanOnly: true,
 					},
 				},

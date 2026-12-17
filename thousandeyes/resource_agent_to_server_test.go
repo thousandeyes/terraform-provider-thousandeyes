@@ -27,7 +27,6 @@ func TestAccThousandEyesAgentToServer(t *testing.T) {
 			resourceName:         resourceName,
 			checkDestroyFunction: testAccCheckAgentToServerResourceDestroy,
 			checkCreateFunc: []resource.TestCheckFunc{
-				resource.TestCheckResourceAttr(resourceName, "test_name", "User Acceptance Test - Agent To Server"),
 				resource.TestCheckResourceAttr(resourceName, "server", "api.stg.thousandeyes.com"),
 				resource.TestCheckResourceAttr(resourceName, "protocol", "tcp"),
 				resource.TestCheckResourceAttr(resourceName, "interval", "120"),
@@ -37,7 +36,6 @@ func TestAccThousandEyesAgentToServer(t *testing.T) {
 				resource.TestCheckResourceAttr(resourceName, "port", "81"),
 			},
 			checkUpdateFunc: []resource.TestCheckFunc{
-				resource.TestCheckResourceAttr(resourceName, "test_name", "User Acceptance Test - Agent To Server (Updated)"),
 				resource.TestCheckResourceAttr(resourceName, "server", "api.stg.thousandeyes.com"),
 				resource.TestCheckResourceAttr(resourceName, "protocol", "tcp"),
 				resource.TestCheckResourceAttr(resourceName, "interval", "300"),
@@ -54,7 +52,6 @@ func TestAccThousandEyesAgentToServer(t *testing.T) {
 			resourceName:         resourceName,
 			checkDestroyFunction: testAccCheckAgentToServerResourceDestroy,
 			checkCreateFunc: []resource.TestCheckFunc{
-				resource.TestCheckResourceAttr(resourceName, "test_name", "UAT - Agent To Server TCP"),
 				resource.TestCheckResourceAttr(resourceName, "server", "api.stg.thousandeyes.com"),
 				resource.TestCheckResourceAttr(resourceName, "protocol", "tcp"),
 				resource.TestCheckResourceAttr(resourceName, "interval", "120"),
@@ -62,7 +59,6 @@ func TestAccThousandEyesAgentToServer(t *testing.T) {
 				resource.TestCheckResourceAttr(resourceName, "port", "443"),
 			},
 			checkUpdateFunc: []resource.TestCheckFunc{
-				resource.TestCheckResourceAttr(resourceName, "test_name", "UAT - Agent To Server ICMP"),
 				resource.TestCheckResourceAttr(resourceName, "server", "api.stg.thousandeyes.com"),
 				resource.TestCheckResourceAttr(resourceName, "protocol", "icmp"),
 				resource.TestCheckResourceAttr(resourceName, "interval", "120"),
@@ -73,18 +69,23 @@ func TestAccThousandEyesAgentToServer(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
+			suffix := testAccTestNameSuffix()
+			createConfig, createName := testAccConfigWithTestNameSuffix(t, testAccThousandEyesAgentToServerConfig(tc.createResourceFile), suffix)
+			updateConfig, updateName := testAccConfigWithTestNameSuffix(t, testAccThousandEyesAgentToServerConfig(tc.updateResourceFile), suffix)
+			createChecks := append([]resource.TestCheckFunc{resource.TestCheckResourceAttr(tc.resourceName, "test_name", createName)}, tc.checkCreateFunc...)
+			updateChecks := append([]resource.TestCheckFunc{resource.TestCheckResourceAttr(tc.resourceName, "test_name", updateName)}, tc.checkUpdateFunc...)
 			resource.Test(t, resource.TestCase{
 				PreCheck:          func() { testAccPreCheck(t) },
 				ProviderFactories: providerFactories,
 				CheckDestroy:      tc.checkDestroyFunction,
 				Steps: []resource.TestStep{
 					{
-						Config: testAccThousandEyesAgentToServerConfig(tc.createResourceFile),
-						Check:  resource.ComposeTestCheckFunc(tc.checkCreateFunc...),
+						Config: createConfig,
+						Check:  resource.ComposeTestCheckFunc(createChecks...),
 					},
 					{
-						Config: testAccThousandEyesAgentToServerConfig(tc.updateResourceFile),
-						Check:  resource.ComposeTestCheckFunc(tc.checkUpdateFunc...),
+						Config: updateConfig,
+						Check:  resource.ComposeTestCheckFunc(updateChecks...),
 					},
 				},
 			})
