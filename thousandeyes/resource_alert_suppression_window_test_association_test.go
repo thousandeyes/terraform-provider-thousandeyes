@@ -227,6 +227,45 @@ func TestAlertSuppressionWindowTestAssociationUpdateRollsBackWhenSourceWindowUpd
 	require.Equal(t, "managed-test", refreshed.Attributes["test_id"])
 }
 
+func TestAlertSuppressionWindowTestAssociationApplySurfacesRollbackFailureWhenSourceAndDestinationUpdatesFail(t *testing.T) {
+	store := newAlertSuppressionWindowStore(aswTestAID)
+	store.failPutIDs = map[string]bool{"2411": true}
+	store.failPutAfter = map[string]int{"2422": 1}
+	store.failPutBody = map[string]string{
+		"2411": `{"error":"source window update failed"}`,
+		"2422": `{"error":"destination window update failed"}`,
+	}
+	store.put(newAlertSuppressionWindowState("2411", "Window A", []string{"keep-a", "managed-test"}))
+	store.put(newAlertSuppressionWindowState("2422", "Window B", []string{"keep-b"}))
+	apiClient := newAlertSuppressionWindowTestClient(store.roundTrip(t), aswTestAID)
+	r := resourceAlertSuppressionWindowTestAssociation()
+
+	state, diags := applyAlertSuppressionWindowTestAssociationUpdate(t, r, map[string]interface{}{
+		"window_id": "2411",
+		"test_id":   "managed-test",
+	}, map[string]interface{}{
+		"window_id": "2422",
+		"test_id":   "managed-test",
+	}, apiClient)
+	require.True(t, diags.HasError(), "expected source removal and destination rollback to fail")
+	errText := diagnosticsErrorText(diags)
+	if !strings.Contains(errText, "source window update failed") {
+		t.Fatalf("expected the source window error in the Terraform error, got %q", errText)
+	}
+	if !strings.Contains(errText, `window "2422"`) || !strings.Contains(errText, `test "managed-test"`) {
+		t.Fatalf("expected destination window and test IDs in the Terraform error, got %q", errText)
+	}
+	if !strings.Contains(errText, "roll back") || !strings.Contains(errText, "destination window update failed") {
+		t.Fatalf("expected the destination rollback failure in the Terraform error, got %q", errText)
+	}
+	require.NotNil(t, state)
+	require.Equal(t, "2411:managed-test", state.ID)
+	require.Equal(t, "2411", state.Attributes["window_id"])
+	require.Equal(t, "managed-test", state.Attributes["test_id"])
+	require.Equal(t, []string{"keep-a", "managed-test"}, store.mustGet("2411").TestIDs)
+	require.Equal(t, []string{"keep-b", "managed-test"}, store.mustGet("2422").TestIDs)
+}
+
 func TestAlertSuppressionWindowTestAssociationApplyRestoresStateWhenDestinationAddFails(t *testing.T) {
 	store := newAlertSuppressionWindowStore(aswTestAID)
 	store.failPutIDs = map[string]bool{"2422": true}
@@ -853,6 +892,19 @@ func checkAlertSuppressionWindowHasNoTests(windowID string, testIDs ...string) e
 	return nil
 }
 
+func diagnosticsErrorText(diags diag.Diagnostics) string {
+	parts := make([]string, 0, len(diags)*2)
+	for _, d := range diags {
+		if d.Summary != "" {
+			parts = append(parts, d.Summary)
+		}
+		if d.Detail != "" {
+			parts = append(parts, d.Detail)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
 func applyAlertSuppressionWindowTestAssociationUpdate(t *testing.T, r *schema.Resource, priorConfig, nextConfig map[string]interface{}, meta interface{}) (*terraform.InstanceState, diag.Diagnostics) {
 	t.Helper()
 	ctx := context.Background()
@@ -900,14 +952,18 @@ type alertSuppressionWindowStore struct {
 	lastPuts       map[string]alertSuppressionWindowPutPayload
 	omitTestsOnGet bool
 	failPutIDs     map[string]bool
+	failPutAfter   map[string]int
+	failPutBody    map[string]string
+	putAttempts    map[string]int
 	ignoreAid      bool
 }
 
 func newAlertSuppressionWindowStore(aid string) *alertSuppressionWindowStore {
 	return &alertSuppressionWindowStore{
-		aid:      aid,
-		items:    map[string]*alertSuppressionWindowState{},
-		lastPuts: map[string]alertSuppressionWindowPutPayload{},
+		aid:         aid,
+		items:       map[string]*alertSuppressionWindowState{},
+		lastPuts:    map[string]alertSuppressionWindowPutPayload{},
+		putAttempts: map[string]int{},
 	}
 }
 
@@ -1006,10 +1062,19 @@ func (s *alertSuppressionWindowStore) roundTrip(t *testing.T) roundTripFunc {
 				return jsonResponse(http.StatusOK, window.detailJSON(expandTests)), nil
 			case http.MethodPut:
 				s.mu.Lock()
+				s.putAttempts[id]++
+				attempt := s.putAttempts[id]
 				failPut := s.failPutIDs[id]
+				if !failPut && s.failPutAfter[id] > 0 && attempt > s.failPutAfter[id] {
+					failPut = true
+				}
+				failBody := s.failPutBody[id]
 				s.mu.Unlock()
 				if failPut {
-					return jsonResponse(http.StatusInternalServerError, `{"error":"temporary failure"}`), nil
+					if failBody == "" {
+						failBody = `{"error":"temporary failure"}`
+					}
+					return jsonResponse(http.StatusBadRequest, failBody), nil
 				}
 				body, err := io.ReadAll(r.Body)
 				if err != nil {

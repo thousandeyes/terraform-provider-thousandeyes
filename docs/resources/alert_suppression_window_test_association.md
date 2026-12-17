@@ -14,7 +14,7 @@ Apply reads the current window first and writes the existing schedule, settings,
 
 Updates to the same window in one process are serialized per API endpoint and window so parallel resources keep each other's associations, including when one configuration omits account_group_id and another explicitly selects that same group. Separate Terraform processes can still overwrite each other.
 
-Changing window_id adds the test to the new window and then removes it from the old window. That cross-window update is not atomic. If the destination add, same-window replacement, or source removal fails, the provider keeps the original resource ID and attributes. If the move fails after a successful add, the provider also rolls back the destination.
+Changing window_id adds the test to the new window and then removes it from the old window. That cross-window update is not atomic. If the destination add, same-window replacement, or source removal fails, the provider keeps the original resource ID and attributes. If the move fails after a successful add, the provider attempts to roll back the destination. If that rollback also fails, the error includes both failures and the destination window and test IDs so the leftover association can be removed.
 
 The resource ID is window_id:test_id. ThousandEyes window IDs and test IDs do not contain colons.
 
