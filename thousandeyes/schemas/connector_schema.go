@@ -5,6 +5,12 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 )
 
+const splunkHECDefaultSource = "ThousandEyesOTel"
+
+func suppressOmittedSplunkDefault(_, old, new string, _ *schema.ResourceData) bool {
+	return new == "" && old == splunkHECDefaultSource
+}
+
 var ConnectorSchema = map[string]*schema.Schema{
 	"id": {
 		Type:        schema.TypeString,
@@ -18,21 +24,47 @@ var ConnectorSchema = map[string]*schema.Schema{
 	},
 	"target": {
 		Type:        schema.TypeString,
-		Description: "The target URL where webhook notifications are sent.",
+		Description: "The URL where notifications or telemetry are sent.",
 		Required:    true,
 	},
 	"type": {
 		Type:        schema.TypeString,
-		Description: "The connector type. Currently only 'generic' is supported.",
+		Description: "The connector type: generic, splunk-hec, or opentelemetry.",
 		Optional:    true,
 		Default:     "generic",
+		ForceNew:    true,
 		ValidateFunc: validation.StringInSlice([]string{
 			"generic",
+			"splunk-hec",
+			"opentelemetry",
 		}, false),
+	},
+	"transport": {
+		Type:         schema.TypeString,
+		Description:  "The OpenTelemetry transport: http or grpc. Required for OpenTelemetry connectors.",
+		Optional:     true,
+		ValidateFunc: validation.StringInSlice([]string{"http", "grpc"}, false),
+	},
+	"source": {
+		Type:             schema.TypeString,
+		Description:      "The event source for a Splunk HEC connector. Defaults to ThousandEyesOTel when omitted.",
+		Optional:         true,
+		DiffSuppressFunc: suppressOmittedSplunkDefault,
+	},
+	"source_type": {
+		Type:             schema.TypeString,
+		Description:      "The event source type for a Splunk HEC connector. Defaults to ThousandEyesOTel when omitted.",
+		Optional:         true,
+		DiffSuppressFunc: suppressOmittedSplunkDefault,
+	},
+	"index": {
+		Type:        schema.TypeString,
+		Description: "The destination index for a Splunk HEC connector. Omit to use the receiver default.",
+		Optional:    true,
 	},
 	"headers": {
 		Type:        schema.TypeList,
-		Description: "Custom headers to include in webhook requests.",
+		Description: "Custom headers for generic and OpenTelemetry connectors.",
 		Optional:    true,
 		Sensitive:   true,
 		Elem: &schema.Resource{
@@ -60,7 +92,7 @@ var ConnectorSchema = map[string]*schema.Schema{
 			Schema: map[string]*schema.Schema{
 				"type": {
 					Type:        schema.TypeString,
-					Description: "The authentication type: basic, bearer-token, oauth-client-credentials, oauth-auth-code, or other-token.",
+					Description: "The authentication type. OpenTelemetry supports basic, bearer-token and oauth-client-credentials. Splunk HEC requires splunk-hec-token.",
 					Required:    true,
 					ValidateFunc: validation.StringInSlice([]string{
 						"basic",
@@ -68,6 +100,7 @@ var ConnectorSchema = map[string]*schema.Schema{
 						"oauth-client-credentials",
 						"oauth-auth-code",
 						"other-token",
+						"splunk-hec-token",
 					}, false),
 				},
 				"username": {
@@ -83,7 +116,7 @@ var ConnectorSchema = map[string]*schema.Schema{
 				},
 				"token": {
 					Type:        schema.TypeString,
-					Description: "Token for bearer-token, other-token, or OAuth authentication.",
+					Description: "Token for bearer-token, other-token, OAuth, or Splunk HEC authentication.",
 					Optional:    true,
 					Sensitive:   true,
 				},
@@ -100,7 +133,12 @@ var ConnectorSchema = map[string]*schema.Schema{
 				},
 				"oauth_token_url": {
 					Type:        schema.TypeString,
-					Description: "OAuth token URL for OAuth authentication.",
+					Description: "OAuth token URL for OAuth authentication. OpenTelemetry connectors require HTTPS without embedded credentials or a fragment.",
+					Optional:    true,
+				},
+				"oauth_scope": {
+					Type:        schema.TypeString,
+					Description: "Space-separated scopes for OAuth client credentials authentication.",
 					Optional:    true,
 				},
 				"oauth_auth_url": {

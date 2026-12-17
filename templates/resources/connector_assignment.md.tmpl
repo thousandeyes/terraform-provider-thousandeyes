@@ -12,12 +12,18 @@ description: |-
 
 {{ tffile .ExampleFile }}
 
+### Streaming operation assignment
+
+{{ tffile "examples/resources/thousandeyes_connector_assignment/streaming.tf" }}
+
 {{ .SchemaMarkdown | trimspace }}
 
 {{ if .HasImport -}}
 ## Import
 In Terraform v1.5.0 and later, use an [`import` block](https://developer.hashicorp.com/terraform/language/import) providing the connector ID.
 {{ tffile "examples/resources/thousandeyes_connector_assignment/import.tf" }}
+
+Use `splunk-hec/<id>` or `opentelemetry/<id>` to import assignments for a streaming connector.
 
 Using `terraform import` command.
 {{ codefile "shell" .ImportFile }}

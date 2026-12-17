@@ -55,12 +55,12 @@ func TestAccThousandEyesConnectorAssignment(t *testing.T) {
 		PreCheck:          func() { testAccPreCheck(t) },
 		ProviderFactories: providerFactories,
 		CheckDestroy: func(_ *terraform.State) error {
-			assignments, err := getConnectorOperations(testClient, connectorID)
+			assignments, _, err := getConnectorOperations(testClient, connectorTypeGeneric, connectorID)
 			if err != nil {
 				return err
 			}
-			if assignments != nil && len(assignments.Items) != 0 {
-				return fmt.Errorf("expected no operation assignments after destroy, found %d", len(assignments.Items))
+			if len(assignments) != 0 {
+				return fmt.Errorf("expected no operation assignments after destroy, found %d", len(assignments))
 			}
 			return nil
 		},
@@ -149,12 +149,12 @@ func TestAccThousandEyesConnectorAssignment_threeWebhookOperations(t *testing.T)
 		PreCheck:          func() { testAccPreCheck(t) },
 		ProviderFactories: providerFactories,
 		CheckDestroy: func(_ *terraform.State) error {
-			assignments, err := getConnectorOperations(testClient, connectorID)
+			assignments, _, err := getConnectorOperations(testClient, connectorTypeGeneric, connectorID)
 			if err != nil {
 				return err
 			}
-			if assignments != nil && len(assignments.Items) != 0 {
-				return fmt.Errorf("expected no operation assignments after destroy, found %d", len(assignments.Items))
+			if len(assignments) != 0 {
+				return fmt.Errorf("expected no operation assignments after destroy, found %d", len(assignments))
 			}
 			return nil
 		},

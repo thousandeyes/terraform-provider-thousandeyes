@@ -80,6 +80,7 @@ func Provider() *schema.Provider {
 			"thousandeyes_role":                             resourceRole(),
 			"thousandeyes_connector":                        resourceConnector(),
 			"thousandeyes_connector_assignment":             resourceConnectorAssignment(),
+			"thousandeyes_opentelemetry_operation":          resourceOpenTelemetryOperation(),
 			"thousandeyes_webhook_operation":                resourceWebhookOperation(),
 			"thousandeyes_dashboard":                        resourceDashboard(),
 			"thousandeyes_endpoint_agent":                   resourceEndpointAgent(),

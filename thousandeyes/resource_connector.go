@@ -2,8 +2,10 @@ package thousandeyes
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"strings"
 	"time"
 
@@ -21,15 +23,18 @@ func resourceConnector() *schema.Resource {
 		Update:        resourceConnectorUpdate,
 		Delete:        resourceConnectorDelete,
 		CustomizeDiff: validateConnectorAuthentication,
-		Description:   "Manages a ThousandEyes connector. A connector defines where webhook notifications are sent, including the target URL and authentication configuration.",
+		Description:   "Manages a ThousandEyes connector for webhook notifications, Splunk HEC, or OpenTelemetry.",
 		Importer: &schema.ResourceImporter{
-			StateContext: schema.ImportStatePassthroughContext,
+			StateContext: resourceConnectorImport,
 		},
 	}
 }
 
 func resourceConnectorCreate(d *schema.ResourceData, m interface{}) error {
-	apiClient := m.(*client.APIClient)
+	apiClient := connectorClientWithoutDebug(m.(*client.APIClient))
+	if isStreamingConnector(d.Get("type").(string)) {
+		return writeStreamingConnector(d, apiClient, true)
+	}
 	api := (*connectors.GenericConnectorsAPIService)(&apiClient.Common)
 
 	log.Printf("[INFO] Creating ThousandEyes Connector")
@@ -38,9 +43,9 @@ func resourceConnectorCreate(d *schema.ResourceData, m interface{}) error {
 	req := api.CreateGenericConnector().GenericConnector(*connector)
 	req = SetAidFromContext(apiClient.GetConfig().Context, req)
 
-	resp, _, err := req.Execute()
+	resp, response, err := req.Execute()
 	if err != nil {
-		return err
+		return connectorRequestError("create", response, err)
 	}
 
 	connectorID, err := connectorIDOrError(resp)
@@ -48,11 +53,14 @@ func resourceConnectorCreate(d *schema.ResourceData, m interface{}) error {
 		return err
 	}
 	d.SetId(connectorID)
-	return resourceConnectorRead(d, m)
+	return setConnectorResourceData(d, resp)
 }
 
 func resourceConnectorRead(d *schema.ResourceData, m interface{}) error {
-	apiClient := m.(*client.APIClient)
+	apiClient := connectorClientWithoutDebug(m.(*client.APIClient))
+	if isStreamingConnector(d.Get("type").(string)) {
+		return readStreamingConnector(d, apiClient)
+	}
 	api := (*connectors.GenericConnectorsAPIService)(&apiClient.Common)
 
 	log.Printf("[INFO] Reading ThousandEyes Connector %s", d.Id())
@@ -67,14 +75,17 @@ func resourceConnectorRead(d *schema.ResourceData, m interface{}) error {
 			d.SetId("")
 			return nil
 		}
-		return err
+		return connectorRequestError("read", httpResp, err)
 	}
 
 	return setConnectorResourceData(d, resp)
 }
 
 func resourceConnectorUpdate(d *schema.ResourceData, m interface{}) error {
-	apiClient := m.(*client.APIClient)
+	apiClient := connectorClientWithoutDebug(m.(*client.APIClient))
+	if isStreamingConnector(d.Get("type").(string)) {
+		return writeStreamingConnector(d, apiClient, false)
+	}
 	api := (*connectors.GenericConnectorsAPIService)(&apiClient.Common)
 
 	log.Printf("[INFO] Updating ThousandEyes Connector %s", d.Id())
@@ -83,29 +94,63 @@ func resourceConnectorUpdate(d *schema.ResourceData, m interface{}) error {
 	req := api.UpdateGenericConnector(d.Id()).GenericConnector(*connector)
 	req = SetAidFromContext(apiClient.GetConfig().Context, req)
 
-	_, _, err := req.Execute()
+	_, response, err := req.Execute()
 	if err != nil {
-		return err
+		return connectorRequestError("update", response, err)
 	}
 
-	return resourceConnectorRead(d, m)
+	return resourceConnectorRead(d, apiClient)
 }
 
 func resourceConnectorDelete(d *schema.ResourceData, m interface{}) error {
-	apiClient := m.(*client.APIClient)
+	apiClient := connectorClientWithoutDebug(m.(*client.APIClient))
+	if isStreamingConnector(d.Get("type").(string)) {
+		return deleteStreamingConnector(d, apiClient)
+	}
 	api := (*connectors.GenericConnectorsAPIService)(&apiClient.Common)
 
 	log.Printf("[INFO] Deleting ThousandEyes Connector %s", d.Id())
 
 	req := api.DeleteGenericConnector(d.Id())
 	req = SetAidFromContext(apiClient.GetConfig().Context, req)
-	_, err := req.Execute()
+	response, err := req.Execute()
 	if err != nil {
-		return err
+		return connectorRequestError("delete", response, err)
 	}
 
 	d.SetId("")
 	return nil
+}
+
+func connectorRequestError(action string, response *http.Response, err error) error {
+	// SDK errors may contain response bodies or URLs that echo connector credentials.
+	// Keep only metadata we generate locally.
+	if response != nil {
+		status := response.StatusCode
+		if status >= 200 && status < 300 {
+			return fmt.Errorf("could not %s connector: invalid API response (HTTP %d)", action, status)
+		}
+		return fmt.Errorf("could not %s connector: API returned HTTP %d %s", action, status, http.StatusText(status))
+	}
+	if errors.Is(err, context.Canceled) {
+		return fmt.Errorf("could not %s connector: %w", action, context.Canceled)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("could not %s connector: %w", action, context.DeadlineExceeded)
+	}
+	return fmt.Errorf("could not %s connector: API request failed before receiving a response", action)
+}
+
+func connectorClientWithoutDebug(apiClient *client.APIClient) *client.APIClient {
+	cfg := apiClient.GetConfig()
+	if !cfg.Debug {
+		return apiClient
+	}
+	// The SDK's body redaction does not cover custom connector header values.
+	// Leave the shared client unchanged while other resources use it.
+	connectorConfig := *cfg
+	connectorConfig.Debug = false
+	return client.NewAPIClient(&connectorConfig)
 }
 
 func buildConnectorRequest(d *schema.ResourceData) *connectors.GenericConnector {
@@ -174,6 +219,7 @@ func expandAuthentication(authMap map[string]interface{}) *connectors.GenericCon
 				OauthClientId:     getAuthString(authMap, "oauth_client_id"),
 				OauthClientSecret: getAuthString(authMap, "oauth_client_secret"),
 				OauthTokenUrl:     getAuthString(authMap, "oauth_token_url"),
+				Scope:             getAuthStringPtr(authMap, "oauth_scope"),
 				Token:             getAuthStringPtr(authMap, "token"),
 			},
 		}
@@ -219,6 +265,28 @@ func connectorIDOrError(connector *connectors.GenericConnector) (string, error) 
 }
 
 func validateConnectorAuthentication(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
+	if !d.NewValueKnown("type") {
+		return nil
+	}
+	connectorType := d.Get("type").(string)
+	raw := d.GetRawConfig()
+	for field, requiredType := range map[string]string{
+		"transport": connectorTypeOpenTelemetry, "source": connectorTypeSplunkHEC,
+		"source_type": connectorTypeSplunkHEC, "index": connectorTypeSplunkHEC,
+	} {
+		if connectorType != requiredType && raw.IsKnown() && !raw.IsNull() && raw.Type().HasAttribute(field) && !raw.GetAttr(field).IsNull() {
+			return fmt.Errorf("%s requires connector type %s", field, requiredType)
+		}
+	}
+	if isStreamingConnector(connectorType) {
+		known := func(key string) bool { return telemetryPlanValueKnown(d, key) }
+		if connectorType == connectorTypeOpenTelemetry && !known("authentication") {
+			if err := validateKnownOpenTelemetryAuthentication(d); err != nil {
+				return err
+			}
+		}
+		return validateStreamingConnector(d, known, d.Id() == "")
+	}
 	v, ok := d.GetOk("authentication")
 	if !ok {
 		return nil
@@ -239,6 +307,8 @@ func validateConnectorAuthentication(_ context.Context, d *schema.ResourceDiff, 
 
 	var required []string
 	switch authType {
+	case splunkHECTokenAuth:
+		return fmt.Errorf("authentication.type splunk-hec-token requires connector type splunk-hec")
 	case "basic":
 		required = []string{"username", "password"}
 	case "bearer-token", "other-token":
@@ -301,7 +371,13 @@ func setConnectorResourceData(d *schema.ResourceData, connector *connectors.Gene
 	}
 
 	if len(connector.Headers) > 0 {
-		if err := d.Set("headers", flattenConnectorHeaders(connector.Headers, priorHeaders)); err != nil {
+		var headers []interface{}
+		if string(connector.Type) == connectorTypeOpenTelemetry {
+			headers = flattenOpenTelemetryConnectorHeaders(connector.Headers, priorHeaders)
+		} else {
+			headers = flattenConnectorHeaders(connector.Headers, priorHeaders)
+		}
+		if err := d.Set("headers", headers); err != nil {
 			return err
 		}
 	} else {
@@ -324,7 +400,7 @@ func setConnectorResourceData(d *schema.ResourceData, connector *connectors.Gene
 }
 
 func flattenConnectorHeaders(headers []connectors.Header, prior []interface{}) []interface{} {
-	priorByName := map[string]string{}
+	priorByName := make(map[string]string)
 	for _, raw := range prior {
 		headerMap, ok := raw.(map[string]interface{})
 		if !ok {
@@ -339,13 +415,12 @@ func flattenConnectorHeaders(headers []connectors.Header, prior []interface{}) [
 
 	out := make([]interface{}, 0, len(headers))
 	for _, header := range headers {
-		value := header.Value
-		if prior, ok := priorByName[header.Name]; ok && prior != "" {
-			value = prior
+		if value, ok := priorByName[header.Name]; ok {
+			header.Value = value
 		}
 		out = append(out, map[string]interface{}{
 			"name":  header.Name,
-			"value": value,
+			"value": header.Value,
 		})
 	}
 	return out
@@ -378,6 +453,9 @@ func flattenConnectorAuthentication(auth *connectors.GenericConnectorAuth, prior
 		authMap["oauth_client_id"] = a.OauthClientId
 		authMap["oauth_token_url"] = a.OauthTokenUrl
 		authMap["oauth_client_secret"] = a.OauthClientSecret
+		if a.Scope != nil {
+			authMap["oauth_scope"] = *a.Scope
+		}
 		if a.Token != nil {
 			authMap["token"] = *a.Token
 		}
