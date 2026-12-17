@@ -2,9 +2,12 @@ package thousandeyes
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"log"
 	"sync"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/thousandeyes/terraform-provider-thousandeyes/thousandeyes/schemas"
@@ -21,7 +24,21 @@ func resourceAlertSuppressionWindowTestAssociation() *schema.Resource {
 		Importer: &schema.ResourceImporter{
 			StateContext: resourceAlertSuppressionWindowTestAssociationImport,
 		},
-		Description: "Manages a single test association on an existing alert suppression window.\n\nThis resource does not create or delete the window. It looks up the window in the configured account group, then adds or removes only the managed test ID.\n\nApply reads the current window first and writes the existing schedule, settings, and unrelated test associations back with the managed test change. Associations made outside Terraform for other tests are preserved. Removing this resource unassigns only the managed test.\n\nUpdates to the same window in one process are serialized per API endpoint and window so parallel resources keep each other's associations, including when one configuration omits account_group_id and another explicitly selects that same group. If two resources exchange test_id values on the same window, or window_id values for the same test, in one apply, the provider adds the new associations before removing old ones that are still claimed by another resource, so both associations remain. Refresh in this process records existing associations so a later apply can still keep both. Destroy leaves the window association in place when another resource in this process still claims it. Separate Terraform processes can still overwrite each other.\n\nChanging window_id adds the test to the new window and then removes it from the old window unless another resource in this process still claims the source or destination association. That cross-window update is not atomic. If the destination add, same-window replacement, or source removal fails, the provider keeps the original resource ID and attributes. If the move fails after a successful add, the provider attempts to roll back the destination unless another resource still claims it. If that rollback also fails, the error includes both failures and the destination window and test IDs so the leftover association can be removed.\n\nThe resource ID is window_id:test_id. ThousandEyes window IDs and test IDs do not contain colons.",
+		Description: `Manages a single test association on an existing alert suppression window.
+
+This resource does not create or delete the window. It looks up the window in the configured account group, then adds or removes only the managed test ID.
+
+Apply reads the current window first and writes the existing schedule, settings, and unrelated test associations back with the managed test change. Associations made outside Terraform for other tests are preserved. Removing this resource unassigns only the managed test.
+
+If an add or replacement returns an error or an empty response, the provider reads the window again to verify whether the requested test association changes took effect before updating Terraform state.
+
+The provider serializes writes and claim changes per API endpoint and window within one provider process, including when one configuration omits account_group_id and another explicitly selects the same group. Each resource instance has a distinct claim, and repeated reads of the same instance do not add another claim. When multiple claims are known to the same provider process, moving or destroying one owner leaves the association in place for the others.
+
+Use one Terraform resource per window/test pair for reliable ownership across provider processes. The claim registry is in memory. When Terraform starts a fresh provider process for the apply phase, it cannot see claims recorded during planning. This can happen with or without a saved plan. Moving or destroying one of multiple owners can then remove their shared association. Concurrent runs in separate processes can also overwrite each other's changes.
+
+Changing window_id adds the test to the new window and then removes it from the old window unless another resource in this process still claims the source association. That cross-window update is not atomic. If source removal returns an error, the provider checks the source again. If the source association is already gone, the provider finishes the move. If the source still contains the test, the provider rolls back the destination only if this move added the association and no other resource claims it. If the source cannot be checked, the provider leaves the destination association in place. On an unsuccessful move or same-window replacement, the provider keeps the original resource ID and attributes. If verification or rollback fails, the error identifies the destination association that may remain.
+
+The resource ID is window_id:test_id. ThousandEyes window IDs and test IDs do not contain colons.`,
 	}
 }
 
@@ -32,6 +49,9 @@ func resourceAlertSuppressionWindowTestAssociationImport(_ context.Context, d *s
 	}
 
 	apiClient := m.(*client.APIClient)
+	unlock := lockAlertSuppressionWindows(apiClient, windowID)
+	defer unlock()
+
 	window, err := getAlertSuppressionWindow(apiClient, windowID)
 	if err != nil {
 		if isAlertSuppressionWindowNotFound(err) {
@@ -57,7 +77,7 @@ func resourceAlertSuppressionWindowTestAssociationImport(_ context.Context, d *s
 		return nil, err
 	}
 	d.SetId(alertSuppressionWindowTestAssociationID(windowID, testID))
-	addAlertSuppressionWindowAssociationRef(windowID, testID)
+	addAlertSuppressionWindowAssociationClaim(apiClient, windowID, testID, alertSuppressionWindowAssociationClaimID(d))
 	return []*schema.ResourceData{d}, nil
 }
 
@@ -68,13 +88,16 @@ func resourceAlertSuppressionWindowTestAssociationCreate(d *schema.ResourceData,
 
 	log.Printf("[INFO] Creating ThousandEyes alert suppression window test association for window %s and test %s", windowID, testID)
 
-	if _, _, err := addTestToAlertSuppressionWindow(apiClient, windowID, testID); err != nil {
+	unlock := lockAlertSuppressionWindows(apiClient, windowID)
+	defer unlock()
+
+	if _, _, err := addTestToAlertSuppressionWindowLocked(apiClient, windowID, testID); err != nil {
 		return err
 	}
 
 	d.SetId(alertSuppressionWindowTestAssociationID(windowID, testID))
-	addAlertSuppressionWindowAssociationRef(windowID, testID)
-	return resourceAlertSuppressionWindowTestAssociationRead(d, m)
+	addAlertSuppressionWindowAssociationClaim(apiClient, windowID, testID, alertSuppressionWindowAssociationClaimID(d))
+	return readAlertSuppressionWindowTestAssociationLocked(d, apiClient, windowID, testID)
 }
 
 func resourceAlertSuppressionWindowTestAssociationRead(d *schema.ResourceData, m interface{}) error {
@@ -84,13 +107,19 @@ func resourceAlertSuppressionWindowTestAssociationRead(d *schema.ResourceData, m
 		return err
 	}
 
+	unlock := lockAlertSuppressionWindows(apiClient, windowID)
+	defer unlock()
+	return readAlertSuppressionWindowTestAssociationLocked(d, apiClient, windowID, testID)
+}
+
+func readAlertSuppressionWindowTestAssociationLocked(d *schema.ResourceData, apiClient *client.APIClient, windowID, testID string) error {
 	log.Printf("[INFO] Reading ThousandEyes alert suppression window test association for window %s and test %s", windowID, testID)
 
 	window, err := getAlertSuppressionWindow(apiClient, windowID)
 	if err != nil {
 		if isAlertSuppressionWindowNotFound(err) {
 			log.Printf("[INFO] Alert suppression window %s not found, removing test association from state", windowID)
-			removeAlertSuppressionWindowAssociationRef(windowID, testID)
+			removeAlertSuppressionWindowAssociationClaim(apiClient, windowID, testID, existingAlertSuppressionWindowAssociationClaimID(d))
 			d.SetId("")
 			return nil
 		}
@@ -105,7 +134,7 @@ func resourceAlertSuppressionWindowTestAssociationRead(d *schema.ResourceData, m
 	}
 	if !contains {
 		log.Printf("[INFO] Test %s is not associated with alert suppression window %s, removing association from state", testID, windowID)
-		removeAlertSuppressionWindowAssociationRef(windowID, testID)
+		removeAlertSuppressionWindowAssociationClaim(apiClient, windowID, testID, existingAlertSuppressionWindowAssociationClaimID(d))
 		d.SetId("")
 		return nil
 	}
@@ -117,7 +146,7 @@ func resourceAlertSuppressionWindowTestAssociationRead(d *schema.ResourceData, m
 		return err
 	}
 	d.SetId(alertSuppressionWindowTestAssociationID(windowID, testID))
-	ensureAlertSuppressionWindowAssociationRef(windowID, testID)
+	addAlertSuppressionWindowAssociationClaim(apiClient, windowID, testID, alertSuppressionWindowAssociationClaimID(d))
 	return nil
 }
 
@@ -133,36 +162,65 @@ func resourceAlertSuppressionWindowTestAssociationUpdate(d *schema.ResourceData,
 
 	log.Printf("[INFO] Updating ThousandEyes alert suppression window test association from window %s test %s to window %s test %s", oldWindowID, oldTestID, newWindowID, newTestID)
 
+	// Serialize the ownership decision, remote write, and claim transfer
+	// together, including when both identities are on the same window.
+	unlock := lockAlertSuppressionWindows(apiClient, oldWindowID, newWindowID)
+	defer unlock()
+
+	claimID := alertSuppressionWindowAssociationClaimID(d)
 	if oldWindowID == newWindowID {
 		if oldTestID != newTestID {
-			keepOld := shouldKeepOldAlertSuppressionWindowTest(oldWindowID, oldTestID, newWindowID, newTestID)
-			if _, err := replaceTestOnAlertSuppressionWindow(apiClient, newWindowID, oldTestID, newTestID, keepOld); err != nil {
+			keepOld := hasOtherAlertSuppressionWindowAssociationClaims(apiClient, oldWindowID, oldTestID, claimID)
+			if _, err := replaceTestOnAlertSuppressionWindowLocked(apiClient, newWindowID, oldTestID, newTestID, keepOld); err != nil {
 				return restoreAlertSuppressionWindowTestAssociationStateOnError(d, oldWindowID, oldTestID, err)
 			}
 		}
 	} else {
-		unlock := lockAlertSuppressionWindows(apiClient, oldWindowID, newWindowID)
-		defer unlock()
 		_, added, err := addTestToAlertSuppressionWindowLocked(apiClient, newWindowID, newTestID)
 		if err != nil {
 			return restoreAlertSuppressionWindowTestAssociationStateOnError(d, oldWindowID, oldTestID, err)
 		}
-		if !shouldKeepOldAlertSuppressionWindowTest(oldWindowID, oldTestID, newWindowID, newTestID) {
-			if _, err := removeTestFromAlertSuppressionWindowLocked(apiClient, oldWindowID, oldTestID); err != nil && !isAlertSuppressionWindowNotFound(err) {
-				if added && alertSuppressionWindowAssociationRefCount(newWindowID, newTestID) == 0 {
-					if _, rollbackErr := removeTestFromAlertSuppressionWindowLocked(apiClient, newWindowID, newTestID); rollbackErr != nil {
-						log.Printf("[WARN] Rollback failed for alert suppression window test association %s: %v", d.Id(), rollbackErr)
-						err = fmt.Errorf("%v; also failed to roll back the destination association on window %q for test %q: %w", err, newWindowID, newTestID, rollbackErr)
-					}
-				}
+		if !hasOtherAlertSuppressionWindowAssociationClaims(apiClient, oldWindowID, oldTestID, claimID) {
+			rollbackDestination := added && !hasOtherAlertSuppressionWindowAssociationClaims(apiClient, newWindowID, newTestID, "")
+			if err := removeAlertSuppressionWindowMoveSourceLocked(apiClient, oldWindowID, oldTestID, newWindowID, newTestID, rollbackDestination); err != nil {
 				return restoreAlertSuppressionWindowTestAssociationStateOnError(d, oldWindowID, oldTestID, err)
 			}
 		}
 	}
 
 	d.SetId(alertSuppressionWindowTestAssociationID(newWindowID, newTestID))
-	transferAlertSuppressionWindowAssociationRef(oldWindowID, oldTestID, newWindowID, newTestID)
-	return resourceAlertSuppressionWindowTestAssociationRead(d, m)
+	transferAlertSuppressionWindowAssociationClaim(apiClient, oldWindowID, oldTestID, newWindowID, newTestID, claimID)
+	return readAlertSuppressionWindowTestAssociationLocked(d, apiClient, newWindowID, newTestID)
+}
+
+func removeAlertSuppressionWindowMoveSourceLocked(apiClient *client.APIClient, oldWindowID, oldTestID, newWindowID, newTestID string, rollbackDestination bool) error {
+	_, removeErr := removeTestFromAlertSuppressionWindowLocked(apiClient, oldWindowID, oldTestID)
+	if removeErr == nil {
+		return nil
+	}
+
+	// A PUT can commit even if its response is unreadable. Only undo the
+	// destination add after confirming the source still contains the test.
+	source, verifyErr := getAlertSuppressionWindow(apiClient, oldWindowID)
+	if isAlertSuppressionWindowNotFound(verifyErr) {
+		return nil
+	}
+	if verifyErr == nil {
+		var contains bool
+		contains, verifyErr = alertSuppressionWindowContainsTest(source, oldTestID)
+		if verifyErr == nil && !contains {
+			return nil
+		}
+	}
+	if verifyErr != nil {
+		return fmt.Errorf("%w; could not verify the source association on window %q for test %q: %w; left the destination association on window %q for test %q in place", removeErr, oldWindowID, oldTestID, verifyErr, newWindowID, newTestID)
+	}
+	if rollbackDestination {
+		if _, rollbackErr := removeTestFromAlertSuppressionWindowLocked(apiClient, newWindowID, newTestID); rollbackErr != nil {
+			return fmt.Errorf("%w; also failed to roll back the destination association on window %q for test %q: %w", removeErr, newWindowID, newTestID, rollbackErr)
+		}
+	}
+	return removeErr
 }
 
 func resourceAlertSuppressionWindowTestAssociationDelete(d *schema.ResourceData, m interface{}) error {
@@ -174,17 +232,21 @@ func resourceAlertSuppressionWindowTestAssociationDelete(d *schema.ResourceData,
 
 	log.Printf("[INFO] Deleting ThousandEyes alert suppression window test association for window %s and test %s", windowID, testID)
 
-	if alertSuppressionWindowAssociationRefCount(windowID, testID) > 1 {
-		removeAlertSuppressionWindowAssociationRef(windowID, testID)
+	unlock := lockAlertSuppressionWindows(apiClient, windowID)
+	defer unlock()
+
+	claimID := existingAlertSuppressionWindowAssociationClaimID(d)
+	if hasOtherAlertSuppressionWindowAssociationClaims(apiClient, windowID, testID, claimID) {
+		removeAlertSuppressionWindowAssociationClaim(apiClient, windowID, testID, claimID)
 		d.SetId("")
 		return nil
 	}
 
-	if _, err := removeTestFromAlertSuppressionWindow(apiClient, windowID, testID); err != nil && !isAlertSuppressionWindowNotFound(err) {
+	if _, err := removeTestFromAlertSuppressionWindowLocked(apiClient, windowID, testID); err != nil && !isAlertSuppressionWindowNotFound(err) {
 		return err
 	}
 
-	removeAlertSuppressionWindowAssociationRef(windowID, testID)
+	removeAlertSuppressionWindowAssociationClaim(apiClient, windowID, testID, claimID)
 	d.SetId("")
 	return nil
 }
@@ -221,76 +283,102 @@ func restoreAlertSuppressionWindowTestAssociationStateOnError(d *schema.Resource
 	return err
 }
 
-// Process-local counts of managed window_id:test_id associations. Replacements
-// keep the source association when another resource in this process still
-// holds the destination identity, or more than one resource still holds the source.
+// Scope ownership to the same API endpoint and window as the write lock.
+type alertSuppressionWindowAssociationClaimKey struct {
+	windowKey string
+	testID    string
+}
+
+func associationClaimKey(apiClient *client.APIClient, windowID, testID string) alertSuppressionWindowAssociationClaimKey {
+	return alertSuppressionWindowAssociationClaimKey{alertSuppressionWindowLockKey(apiEndpointFromClient(apiClient), windowID), testID}
+}
+
+// Each association has a set of opaque claim IDs so repeated reads of the
+// same resource instance are idempotent and do not discard other owners.
 var alertSuppressionWindowAssociationRefs = struct {
-	mu sync.Mutex
-	n  map[string]int
+	mu     sync.Mutex
+	owners map[alertSuppressionWindowAssociationClaimKey]map[string]struct{}
 }{
-	n: map[string]int{},
+	owners: map[alertSuppressionWindowAssociationClaimKey]map[string]struct{}{},
 }
 
-func addAlertSuppressionWindowAssociationRef(windowID, testID string) {
-	if windowID == "" || testID == "" {
+func newAlertSuppressionWindowAssociationClaimID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("%d", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b[:])
+}
+
+func existingAlertSuppressionWindowAssociationClaimID(d *schema.ResourceData) string {
+	if v, ok := d.Get("claim_id").(string); ok {
+		return v
+	}
+	return ""
+}
+
+func alertSuppressionWindowAssociationClaimID(d *schema.ResourceData) string {
+	if claimID := existingAlertSuppressionWindowAssociationClaimID(d); claimID != "" {
+		return claimID
+	}
+	claimID := newAlertSuppressionWindowAssociationClaimID()
+	_ = d.Set("claim_id", claimID)
+	return claimID
+}
+
+func addAlertSuppressionWindowAssociationClaim(apiClient *client.APIClient, windowID, testID, claimID string) {
+	if windowID == "" || testID == "" || claimID == "" {
 		return
 	}
-	key := alertSuppressionWindowTestAssociationID(windowID, testID)
+	key := associationClaimKey(apiClient, windowID, testID)
 	alertSuppressionWindowAssociationRefs.mu.Lock()
 	defer alertSuppressionWindowAssociationRefs.mu.Unlock()
-	alertSuppressionWindowAssociationRefs.n[key]++
+	owners := alertSuppressionWindowAssociationRefs.owners[key]
+	if owners == nil {
+		owners = map[string]struct{}{}
+		alertSuppressionWindowAssociationRefs.owners[key] = owners
+	}
+	owners[claimID] = struct{}{}
 }
 
-func ensureAlertSuppressionWindowAssociationRef(windowID, testID string) {
-	if windowID == "" || testID == "" {
+func removeAlertSuppressionWindowAssociationClaim(apiClient *client.APIClient, windowID, testID, claimID string) {
+	if windowID == "" || testID == "" || claimID == "" {
 		return
 	}
-	key := alertSuppressionWindowTestAssociationID(windowID, testID)
+	key := associationClaimKey(apiClient, windowID, testID)
 	alertSuppressionWindowAssociationRefs.mu.Lock()
 	defer alertSuppressionWindowAssociationRefs.mu.Unlock()
-	if alertSuppressionWindowAssociationRefs.n[key] == 0 {
-		alertSuppressionWindowAssociationRefs.n[key] = 1
+	owners := alertSuppressionWindowAssociationRefs.owners[key]
+	if owners == nil {
+		return
+	}
+	delete(owners, claimID)
+	if len(owners) == 0 {
+		delete(alertSuppressionWindowAssociationRefs.owners, key)
 	}
 }
 
-func removeAlertSuppressionWindowAssociationRef(windowID, testID string) {
-	if windowID == "" || testID == "" {
-		return
-	}
-	key := alertSuppressionWindowTestAssociationID(windowID, testID)
-	alertSuppressionWindowAssociationRefs.mu.Lock()
-	defer alertSuppressionWindowAssociationRefs.mu.Unlock()
-	switch alertSuppressionWindowAssociationRefs.n[key] {
-	case 0:
-		return
-	case 1:
-		delete(alertSuppressionWindowAssociationRefs.n, key)
-	default:
-		alertSuppressionWindowAssociationRefs.n[key]--
-	}
-}
-
-func transferAlertSuppressionWindowAssociationRef(oldWindowID, oldTestID, newWindowID, newTestID string) {
+func transferAlertSuppressionWindowAssociationClaim(apiClient *client.APIClient, oldWindowID, oldTestID, newWindowID, newTestID, claimID string) {
 	if oldWindowID == newWindowID && oldTestID == newTestID {
 		return
 	}
-	removeAlertSuppressionWindowAssociationRef(oldWindowID, oldTestID)
-	addAlertSuppressionWindowAssociationRef(newWindowID, newTestID)
+	removeAlertSuppressionWindowAssociationClaim(apiClient, oldWindowID, oldTestID, claimID)
+	addAlertSuppressionWindowAssociationClaim(apiClient, newWindowID, newTestID, claimID)
 }
 
-func alertSuppressionWindowAssociationRefCount(windowID, testID string) int {
+// An empty claimID checks for any registered owner.
+func hasOtherAlertSuppressionWindowAssociationClaims(apiClient *client.APIClient, windowID, testID, claimID string) bool {
 	if windowID == "" || testID == "" {
-		return 0
-	}
-	key := alertSuppressionWindowTestAssociationID(windowID, testID)
-	alertSuppressionWindowAssociationRefs.mu.Lock()
-	defer alertSuppressionWindowAssociationRefs.mu.Unlock()
-	return alertSuppressionWindowAssociationRefs.n[key]
-}
-
-func shouldKeepOldAlertSuppressionWindowTest(oldWindowID, oldTestID, newWindowID, newTestID string) bool {
-	if oldWindowID == newWindowID && oldTestID == newTestID {
 		return false
 	}
-	return alertSuppressionWindowAssociationRefCount(newWindowID, newTestID) > 0 || alertSuppressionWindowAssociationRefCount(oldWindowID, oldTestID) > 1
+	key := associationClaimKey(apiClient, windowID, testID)
+	alertSuppressionWindowAssociationRefs.mu.Lock()
+	defer alertSuppressionWindowAssociationRefs.mu.Unlock()
+	owners := alertSuppressionWindowAssociationRefs.owners[key]
+	if claimID != "" {
+		if _, mine := owners[claimID]; mine {
+			return len(owners) > 1
+		}
+	}
+	return len(owners) > 0
 }

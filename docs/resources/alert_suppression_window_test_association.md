@@ -12,9 +12,13 @@ This resource does not create or delete the window. It looks up the window in th
 
 Apply reads the current window first and writes the existing schedule, settings, and unrelated test associations back with the managed test change. Associations made outside Terraform for other tests are preserved. Removing this resource unassigns only the managed test.
 
-Updates to the same window in one process are serialized per API endpoint and window so parallel resources keep each other's associations, including when one configuration omits account_group_id and another explicitly selects that same group. If two resources exchange test_id values on the same window, or window_id values for the same test, in one apply, the provider adds the new associations before removing old ones that are still claimed by another resource, so both associations remain. Refresh in this process records existing associations so a later apply can still keep both. Destroy leaves the window association in place when another resource in this process still claims it. Separate Terraform processes can still overwrite each other.
+If an add or replacement returns an error or an empty response, the provider reads the window again to verify whether the requested test association changes took effect before updating Terraform state.
 
-Changing window_id adds the test to the new window and then removes it from the old window unless another resource in this process still claims the source or destination association. That cross-window update is not atomic. If the destination add, same-window replacement, or source removal fails, the provider keeps the original resource ID and attributes. If the move fails after a successful add, the provider attempts to roll back the destination unless another resource still claims it. If that rollback also fails, the error includes both failures and the destination window and test IDs so the leftover association can be removed.
+The provider serializes writes and claim changes per API endpoint and window within one provider process, including when one configuration omits account_group_id and another explicitly selects the same group. Each resource instance has a distinct claim, and repeated reads of the same instance do not add another claim. When multiple claims are known to the same provider process, moving or destroying one owner leaves the association in place for the others.
+
+Use one Terraform resource per window/test pair for reliable ownership across provider processes. The claim registry is in memory. When Terraform starts a fresh provider process for the apply phase, it cannot see claims recorded during planning. This can happen with or without a saved plan. Moving or destroying one of multiple owners can then remove their shared association. Concurrent runs in separate processes can also overwrite each other's changes.
+
+Changing window_id adds the test to the new window and then removes it from the old window unless another resource in this process still claims the source association. That cross-window update is not atomic. If source removal returns an error, the provider checks the source again. If the source association is already gone, the provider finishes the move. If the source still contains the test, the provider rolls back the destination only if this move added the association and no other resource claims it. If the source cannot be checked, the provider leaves the destination association in place. On an unsuccessful move or same-window replacement, the provider keeps the original resource ID and attributes. If verification or rollback fails, the error identifies the destination association that may remain.
 
 The resource ID is window_id:test_id. ThousandEyes window IDs and test IDs do not contain colons.
 
@@ -51,6 +55,7 @@ Look up the window with the `thousandeyes_alert_suppression_window` data source,
 
 ### Read-Only
 
+- `claim_id` (String) Opaque identifier for this resource instance. Distinguishes multiple resources that manage the same window and test so refresh does not collapse their claims.
 - `id` (String) The ID of this resource. Formatted as `<window_id>:<test_id>`. ThousandEyes window IDs and test IDs do not contain colons.
 
 ## Import

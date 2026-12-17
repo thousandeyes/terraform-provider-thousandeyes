@@ -23,4 +23,9 @@ var AlertSuppressionWindowTestAssociationSchema = map[string]*schema.Schema{
 		Required:     true,
 		ValidateFunc: validation.StringIsNotEmpty,
 	},
+	"claim_id": {
+		Type:        schema.TypeString,
+		Description: "Opaque identifier for this resource instance. Distinguishes multiple resources that manage the same window and test so refresh does not collapse their claims.",
+		Computed:    true,
+	},
 }

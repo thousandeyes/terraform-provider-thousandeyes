@@ -124,6 +124,14 @@ func TestAlertSuppressionWindowRequestFromDetailPreservesScheduleAndSettings(t *
 	if _, err := alertSuppressionWindowTestIDs(omitted); err == nil || !strings.Contains(err.Error(), "did not include expanded tests") {
 		t.Fatalf("expected omitted tests to fail closed, got %v", err)
 	}
+
+	incomplete := &alerts.AlertSuppressionWindowDetail{
+		AlertSuppressionWindowId: getPointer("2411"),
+		Tests:                    []alerts.SimpleTest{{TestId: getPointer("other-test")}, {}},
+	}
+	if ids, err := alertSuppressionWindowTestIDs(incomplete); ids != nil || err == nil || !strings.Contains(err.Error(), "missing testId") {
+		t.Fatalf("expected incomplete tests to fail closed, got %v, %v", ids, err)
+	}
 }
 
 func TestIsAlertSuppressionWindowNotFoundUsesHTTPStatus(t *testing.T) {
