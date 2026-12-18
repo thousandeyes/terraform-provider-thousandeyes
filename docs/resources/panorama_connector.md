@@ -51,7 +51,23 @@ Required:
 
 Optional:
 
-- `key_ttl` (Number) Lifetime in minutes for a generated Panorama API key; minimum 30.
+- `key_ttl` (Number) Required when authentication type is pan-key-gen. Lifetime in minutes for a generated Panorama API key; minimum 30.
 - `password` (String, Sensitive) Panorama password used to generate an API key.
 - `token` (String, Sensitive) An existing Panorama API key.
 - `username` (String) Panorama username used to generate an API key.
+
+## Import
+In Terraform v1.5.0 and later, use an [`import` block](https://developer.hashicorp.com/terraform/language/import) providing the connector ID.
+```terraform
+import {
+  to = thousandeyes_panorama_connector.example
+  id = "connector_id"
+}
+```
+
+Using `terraform import` command.
+```shell
+#!/bin/bash
+# ThousandEyes Panorama Connector can be imported using the connector ID
+terraform import thousandeyes_panorama_connector.example connector_id
+```

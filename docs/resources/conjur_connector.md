@@ -60,3 +60,19 @@ Required:
 Optional:
 
 - `type` (String) The authentication type used by the Conjur API.
+
+## Import
+In Terraform v1.5.0 and later, use an [`import` block](https://developer.hashicorp.com/terraform/language/import) providing the connector ID.
+```terraform
+import {
+  to = thousandeyes_conjur_connector.example
+  id = "connector_id"
+}
+```
+
+Using `terraform import` command.
+```shell
+#!/bin/bash
+# ThousandEyes Conjur Connector can be imported using the connector ID
+terraform import thousandeyes_conjur_connector.example connector_id
+```

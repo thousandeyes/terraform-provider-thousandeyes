@@ -58,7 +58,7 @@ var PanoramaConnectorSchema = map[string]*schema.Schema{
 				},
 				"key_ttl": {
 					Type:        schema.TypeInt,
-					Description: "Lifetime in minutes for a generated Panorama API key; minimum 30.",
+					Description: "Required when authentication type is pan-key-gen. Lifetime in minutes for a generated Panorama API key; minimum 30.",
 					Optional:    true,
 				},
 				"token": {

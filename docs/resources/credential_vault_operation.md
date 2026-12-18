@@ -55,3 +55,19 @@ Required:
 Read-Only:
 
 - `id` (String) The ID of the secret mapping.
+
+## Import
+In Terraform v1.5.0 and later, use an [`import` block](https://developer.hashicorp.com/terraform/language/import) providing the operation ID.
+```terraform
+import {
+  to = thousandeyes_credential_vault_operation.example
+  id = "operation_id"
+}
+```
+
+Using `terraform import` command.
+```shell
+#!/bin/bash
+# ThousandEyes Credential Vault Operation can be imported using the operation ID
+terraform import thousandeyes_credential_vault_operation.example operation_id
+```
