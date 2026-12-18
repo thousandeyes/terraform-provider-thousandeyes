@@ -13,13 +13,24 @@ var ConnectorAssignmentSchema = map[string]*schema.Schema{
 	},
 	"connector_id": {
 		Type:        schema.TypeString,
-		Description: "The ID of the connector whose webhook operation assignments are managed by this resource.",
+		Description: "The ID of the connector whose operation assignments are managed by this resource.",
 		Required:    true,
 		ForceNew:    true,
 	},
+	"connector_type": {
+		Type:         schema.TypeString,
+		Description:  "The connector type: generic, splunk-hec, or opentelemetry.",
+		Optional:     true,
+		Default:      "generic",
+		ForceNew:     true,
+		ValidateFunc: validation.StringInSlice([]string{"generic", "splunk-hec", "opentelemetry"}, false),
+		DiffSuppressFunc: func(_, old, new string, _ *schema.ResourceData) bool {
+			return old == "" && new == "generic"
+		},
+	},
 	"operation_ids": {
 		Type:        schema.TypeSet,
-		Description: "The webhook operation IDs assigned to the connector. This list is authoritative and replaces all existing assignments on apply.",
+		Description: "The operation IDs assigned to the connector. This set replaces all existing assignments on apply. Streaming connectors support at most one operation.",
 		Required:    true,
 		Elem: &schema.Schema{
 			Type:         schema.TypeString,
