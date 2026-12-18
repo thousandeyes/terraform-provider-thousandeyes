@@ -4,9 +4,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/administrative"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/tags"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/tests"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/administrative"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/tags"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/tests"
 )
 
 func TestKnownExpandOptionsExcludeUnknown(t *testing.T) {

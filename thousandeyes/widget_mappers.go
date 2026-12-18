@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/dashboards"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/dashboards"
 )
 
 // mapGeoMapWidget maps a GeoMap widget to Terraform data

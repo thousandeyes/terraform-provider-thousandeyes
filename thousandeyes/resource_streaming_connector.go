@@ -9,8 +9,9 @@ import (
 
 	"github.com/hashicorp/go-cty/cty"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/client"
+	previewClient "github.com/thousandeyes/thousandeyes-sdk-go/v4/client"
 	"github.com/thousandeyes/thousandeyes-sdk-go/v4/connectors"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/client"
 )
 
 const (
@@ -50,6 +51,33 @@ func resourceConnectorImport(_ context.Context, d *schema.ResourceData, _ interf
 	return []*schema.ResourceData{d}, nil
 }
 
+type connectorSDKTransport struct {
+	client *client.APIClient
+}
+
+func (transport connectorSDKTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return transport.client.CallAPI(req)
+}
+
+// The v4 preview supplies the streaming API models. The v5 provider client
+// owns the HTTP transport, including redirects, timeouts, and retries.
+func connectorSDKClient(apiClient *client.APIClient) *previewClient.APIClient {
+	config := apiClient.GetConfig()
+	return previewClient.NewAPIClient(&previewClient.Configuration{
+		UserAgent: config.UserAgent,
+		ServerURL: config.ServerURL,
+		AuthToken: config.AuthToken,
+		Context:   config.Context,
+		Retry:     &previewClient.RetryConfig{Disabled: true},
+		HTTPClient: &http.Client{
+			Transport: connectorSDKTransport{client: apiClient},
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
+	})
+}
+
 func telemetryCreateClient(apiClient *client.APIClient) *client.APIClient {
 	// The server may have saved the resource before a POST failed. Replaying
 	// the request could create a second resource that Terraform cannot track.
@@ -74,6 +102,7 @@ func writeStreamingConnector(d *schema.ResourceData, apiClient *client.APIClient
 		action = "create"
 		apiClient = telemetryCreateClient(apiClient)
 	}
+	sdkClient := connectorSDKClient(apiClient)
 
 	switch connectorType {
 	case connectorTypeSplunkHEC:
@@ -89,7 +118,7 @@ func writeStreamingConnector(d *schema.ResourceData, apiClient *client.APIClient
 			SourceType: optionalConnectorString(d, "source_type"),
 			Index:      optionalConnectorString(d, "index"),
 		}
-		api := (*connectors.SplunkHECConnectorsAPIService)(&apiClient.Common)
+		api := (*connectors.SplunkHECConnectorsAPIService)(&sdkClient.Common)
 		var resp *connectors.SplunkHecConnector
 		var response *http.Response
 		var err error
@@ -116,7 +145,7 @@ func writeStreamingConnector(d *schema.ResourceData, apiClient *client.APIClient
 			Authentication: expandOpenTelemetryAuthentication(auth),
 			Headers:        expandHeaders(headers),
 		}
-		api := (*connectors.OpenTelemetryConnectorsAPIService)(&apiClient.Common)
+		api := (*connectors.OpenTelemetryConnectorsAPIService)(&sdkClient.Common)
 		var resp *connectors.OpenTelemetryConnector
 		var response *http.Response
 		var err error
@@ -307,7 +336,7 @@ func expandOpenTelemetryAuthentication(auth map[string]interface{}) *connectors.
 	}
 }
 
-func readStreamingConnector(d *schema.ResourceData, apiClient *client.APIClient) error {
+func readStreamingConnector(d *schema.ResourceData, apiClient *previewClient.APIClient) error {
 	ctx := apiClient.GetConfig().Context
 	connectorType := d.Get("type").(string)
 	var httpResp *http.Response
@@ -425,7 +454,7 @@ func flattenOpenTelemetryConnectorHeaders(headers []connectors.Header, prior []i
 	return out
 }
 
-func deleteStreamingConnector(d *schema.ResourceData, apiClient *client.APIClient) error {
+func deleteStreamingConnector(d *schema.ResourceData, apiClient *previewClient.APIClient) error {
 	ctx := apiClient.GetConfig().Context
 	var resp *http.Response
 	var err error

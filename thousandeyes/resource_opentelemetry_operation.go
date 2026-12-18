@@ -11,8 +11,8 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/client"
 	"github.com/thousandeyes/thousandeyes-sdk-go/v4/connectors"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/client"
 )
 
 func resourceOpenTelemetryOperation() *schema.Resource {
@@ -127,7 +127,7 @@ func resourceOpenTelemetryOperationCreate(d *schema.ResourceData, m interface{})
 	if err != nil {
 		return err
 	}
-	apiClient := telemetryCreateClient(m.(*client.APIClient))
+	apiClient := connectorSDKClient(telemetryCreateClient(m.(*client.APIClient)))
 	api := (*connectors.OpenTelemetryOperationsAPIService)(&apiClient.Common)
 	req := api.CreateOpenTelemetryOperation().OpenTelemetryOperation(operation)
 	result, _, err := SetAidFromContext(apiClient.GetConfig().Context, req).Execute()
@@ -138,7 +138,7 @@ func resourceOpenTelemetryOperationCreate(d *schema.ResourceData, m interface{})
 }
 
 func resourceOpenTelemetryOperationRead(d *schema.ResourceData, m interface{}) error {
-	apiClient := m.(*client.APIClient)
+	apiClient := connectorSDKClient(m.(*client.APIClient))
 	api := (*connectors.OpenTelemetryOperationsAPIService)(&apiClient.Common)
 	req := api.GetOpenTelemetryOperation(d.Id())
 	result, response, err := SetAidFromContext(apiClient.GetConfig().Context, req).Execute()
@@ -157,7 +157,7 @@ func resourceOpenTelemetryOperationUpdate(d *schema.ResourceData, m interface{})
 	if err != nil {
 		return err
 	}
-	apiClient := m.(*client.APIClient)
+	apiClient := connectorSDKClient(m.(*client.APIClient))
 	api := (*connectors.OpenTelemetryOperationsAPIService)(&apiClient.Common)
 	req := api.UpdateOpenTelemetryOperation(d.Id()).OpenTelemetryOperation(operation)
 	result, _, err := SetAidFromContext(apiClient.GetConfig().Context, req).Execute()
@@ -168,7 +168,7 @@ func resourceOpenTelemetryOperationUpdate(d *schema.ResourceData, m interface{})
 }
 
 func resourceOpenTelemetryOperationDelete(d *schema.ResourceData, m interface{}) error {
-	apiClient := m.(*client.APIClient)
+	apiClient := connectorSDKClient(m.(*client.APIClient))
 	api := (*connectors.OpenTelemetryOperationsAPIService)(&apiClient.Common)
 	req := api.DeleteOpenTelemetryOperation(d.Id())
 	response, err := SetAidFromContext(apiClient.GetConfig().Context, req).Execute()

@@ -8,8 +8,8 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/thousandeyes/terraform-provider-thousandeyes/thousandeyes/schemas"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/client"
 	"github.com/thousandeyes/thousandeyes-sdk-go/v4/connectors"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/client"
 )
 
 func resourceConnectorAssignment() *schema.Resource {
@@ -161,19 +161,20 @@ func knownConnectorOperationCount(d *schema.ResourceDiff) int {
 }
 
 func getConnectorOperations(apiClient *client.APIClient, connectorType, connectorID string) ([]string, *http.Response, error) {
-	ctx := apiClient.GetConfig().Context
+	sdkClient := connectorSDKClient(apiClient)
+	ctx := sdkClient.GetConfig().Context
 	var assignments *connectors.OperationAssignments
 	var response *http.Response
 	var err error
 	switch connectorType {
 	case connectorTypeSplunkHEC:
-		api := (*connectors.SplunkHECConnectorsAPIService)(&apiClient.Common)
+		api := (*connectors.SplunkHECConnectorsAPIService)(&sdkClient.Common)
 		assignments, response, err = SetAidFromContext(ctx, api.ListSplunkHecConnectorOperations(connectorID)).Execute()
 	case connectorTypeOpenTelemetry:
-		api := (*connectors.OpenTelemetryConnectorsAPIService)(&apiClient.Common)
+		api := (*connectors.OpenTelemetryConnectorsAPIService)(&sdkClient.Common)
 		assignments, response, err = SetAidFromContext(ctx, api.ListOpenTelemetryConnectorOperations(connectorID)).Execute()
 	case "", connectorTypeGeneric:
-		api := (*connectors.GenericConnectorsAPIService)(&apiClient.Common)
+		api := (*connectors.GenericConnectorsAPIService)(&sdkClient.Common)
 		assignments, response, err = SetAidFromContext(ctx, api.ListGenericConnectorOperations(connectorID)).Execute()
 	default:
 		return nil, response, fmt.Errorf("unsupported connector type %q", connectorType)
@@ -209,18 +210,19 @@ func setConnectorOperations(apiClient *client.APIClient, connectorType, connecto
 	if err := validateConnectorOperationCount(connectorType, len(operationIDs)); err != nil {
 		return nil, err
 	}
-	ctx := apiClient.GetConfig().Context
+	sdkClient := connectorSDKClient(apiClient)
+	ctx := sdkClient.GetConfig().Context
 	var response *http.Response
 	var err error
 	switch connectorType {
 	case connectorTypeSplunkHEC:
-		api := (*connectors.SplunkHECConnectorsAPIService)(&apiClient.Common)
+		api := (*connectors.SplunkHECConnectorsAPIService)(&sdkClient.Common)
 		_, response, err = SetAidFromContext(ctx, api.SetSplunkHecConnectorOperations(connectorID).RequestBody(operationIDs)).Execute()
 	case connectorTypeOpenTelemetry:
-		api := (*connectors.OpenTelemetryConnectorsAPIService)(&apiClient.Common)
+		api := (*connectors.OpenTelemetryConnectorsAPIService)(&sdkClient.Common)
 		_, response, err = SetAidFromContext(ctx, api.SetOpenTelemetryConnectorOperations(connectorID).RequestBody(operationIDs)).Execute()
 	case "", connectorTypeGeneric:
-		api := (*connectors.GenericConnectorsAPIService)(&apiClient.Common)
+		api := (*connectors.GenericConnectorsAPIService)(&sdkClient.Common)
 		_, response, err = SetAidFromContext(ctx, api.SetGenericConnectorOperations(connectorID).RequestBody(operationIDs)).Execute()
 	default:
 		return nil, fmt.Errorf("unsupported connector type %q", connectorType)

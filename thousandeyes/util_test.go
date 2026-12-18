@@ -18,10 +18,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
 	"github.com/stretchr/testify/require"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/administrative"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/alerts"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/tags"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/tests"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/administrative"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/alerts"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/tags"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/tests"
 )
 
 func getReferenceData(schemaData map[string]*schema.Schema, attrs map[string]string) *schema.ResourceData {
@@ -296,6 +296,18 @@ func TestTestResourceBuildersApplyAgentInterfacesToAgents(t *testing.T) {
 				payload, err := json.Marshal(req)
 				if err != nil {
 					t.Fatalf("failed to marshal FTP server request: %v", err)
+				}
+				return buildResult{req.Agents, payload}
+			},
+		},
+		{
+			name:     "FTP server update",
+			resource: resourceFTPServer(),
+			build: func(d *schema.ResourceData) buildResult {
+				req := ResourceBuildStruct(d, &tests.UpdateFtpServerTestRequest{})
+				payload, err := json.Marshal(req)
+				if err != nil {
+					t.Fatalf("failed to marshal FTP server update request: %v", err)
 				}
 				return buildResult{req.Agents, payload}
 			},

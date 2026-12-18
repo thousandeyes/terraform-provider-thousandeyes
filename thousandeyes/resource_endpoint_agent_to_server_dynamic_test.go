@@ -10,7 +10,7 @@ import (
 	"github.com/hashicorp/go-cty/cty"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/endpointtests"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/endpointtests"
 )
 
 func TestEndpointAgentToServerDynamicLifecycle(t *testing.T) {
