@@ -7,11 +7,11 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/thousandeyes/terraform-provider-thousandeyes/thousandeyes/schemas"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/client"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/connectors"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/client"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/connectors"
 )
 
-const conjurConnectorType = connectors.ConnectorType("conjur")
+const conjurConnectorType = connectors.CONNECTORTYPE_CONJUR
 
 func resourceConjurConnector() *schema.Resource {
 	return &schema.Resource{
@@ -128,8 +128,7 @@ func setConjurConnectorResourceData(d *schema.ResourceData, connector *connector
 	if err := d.Set("account", connector.Account); err != nil {
 		return err
 	}
-	// SDK v4.1.1 decodes "conjur" as "unknown" because its generated enum is outdated.
-	if err := d.Set("type", string(conjurConnectorType)); err != nil {
+	if err := d.Set("type", string(connector.Type)); err != nil {
 		return err
 	}
 	if connector.LastModifiedDate != nil {

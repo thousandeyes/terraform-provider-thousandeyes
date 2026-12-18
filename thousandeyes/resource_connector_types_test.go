@@ -7,7 +7,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/thousandeyes/terraform-provider-thousandeyes/thousandeyes/schemas"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/connectors"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/connectors"
 )
 
 func TestPanoramaConnectorRequestAndResponseMapping(t *testing.T) {
@@ -96,18 +96,16 @@ func TestConjurConnectorRequestAndResponseMapping(t *testing.T) {
 		t.Fatalf("unexpected Conjur authentication request: %#v", got["authentication"])
 	}
 
-	response := &connectors.ConjurConnector{
-		Type:    connectors.CONNECTORTYPE_UNKNOWN,
-		Name:    "Conjur test",
-		Target:  "https://conjur.example.com",
-		Account: "team",
-		Authentication: connectors.ConjurHostAuthentication{
-			HostId: "*****",
-			ApiKey: "*****",
-			Type:   connectors.AuthenticationType("conjur-host"),
-		},
+	var response connectors.ConjurConnector
+	if err := json.Unmarshal(request, &response); err != nil {
+		t.Fatalf("unmarshal Conjur response: %v", err)
 	}
-	if err := setConjurConnectorResourceData(d, response); err != nil {
+	if response.Type != connectors.CONNECTORTYPE_CONJUR {
+		t.Fatalf("decoded connector type = %q, want %q", response.Type, connectors.CONNECTORTYPE_CONJUR)
+	}
+	response.Authentication.HostId = "*****"
+	response.Authentication.ApiKey = "*****"
+	if err := setConjurConnectorResourceData(d, &response); err != nil {
 		t.Fatalf("set response data: %v", err)
 	}
 	if gotType := d.Get("type"); gotType != "conjur" {
