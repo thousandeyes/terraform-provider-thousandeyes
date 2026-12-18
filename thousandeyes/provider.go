@@ -80,6 +80,10 @@ func Provider() *schema.Provider {
 			"thousandeyes_role":                             resourceRole(),
 			"thousandeyes_connector":                        resourceConnector(),
 			"thousandeyes_connector_assignment":             resourceConnectorAssignment(),
+			"thousandeyes_panorama_connector":               resourcePanoramaConnector(),
+			"thousandeyes_conjur_connector":                 resourceConjurConnector(),
+			"thousandeyes_credential_vault_operation":       resourceCredentialVaultOperation(),
+			"thousandeyes_operation_connector_assignment":   resourceOperationConnectorAssignment(),
 			"thousandeyes_webhook_operation":                resourceWebhookOperation(),
 			"thousandeyes_dashboard":                        resourceDashboard(),
 			"thousandeyes_endpoint_agent":                   resourceEndpointAgent(),
@@ -109,12 +113,15 @@ func providerConfigureWithContext(_ context.Context, d *schema.ResourceData) (in
 	ctx := context.WithValue(context.Background(), accountGroupIdKey, d.Get("account_group_id").(string))
 
 	configuration := &client.Configuration{
-		AuthToken:  d.Get("token").(string),
-		Debug:      d.Get("api_sdk_logs_enabled").(bool),
-		UserAgent:  "ThousandEyes Terraform Provider",
-		ServerURL:  d.Get("api_endpoint").(string),
-		HTTPClient: &http.Client{Timeout: time.Second * time.Duration(d.Get("timeout").(int))},
-		Context:    ctx,
+		AuthToken: d.Get("token").(string),
+		Debug:     d.Get("api_sdk_logs_enabled").(bool),
+		UserAgent: "ThousandEyes Terraform Provider",
+		ServerURL: d.Get("api_endpoint").(string),
+		HTTPClient: &http.Client{
+			Timeout:   time.Second * time.Duration(d.Get("timeout").(int)),
+			Transport: panoramaConnectorAuthResponseTransport{base: http.DefaultTransport},
+		},
+		Context: ctx,
 	}
 
 	apiClient := client.NewAPIClient(configuration)

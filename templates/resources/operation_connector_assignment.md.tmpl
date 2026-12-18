@@ -1,0 +1,24 @@
+---
+page_title: "{{.Name}} {{.Type}} - {{.ProviderName}}"
+subcategory: ""
+description: |-
+---
+
+# {{.Name}} ({{.Type}})
+
+{{ .Description | trimspace }}
+
+## Example Usage
+
+{{ tffile .ExampleFile }}
+
+{{ .SchemaMarkdown | trimspace }}
+
+## Additional Examples
+
+The same resource can manage Webhook operation assignments:
+{{ tffile "examples/resources/thousandeyes_operation_connector_assignment/webhook.tf" }}
+
+## Import
+Import using `<operation-type>/<operation-id>`, for example `credential-vault/12345`.
+{{ tffile "examples/resources/thousandeyes_operation_connector_assignment/import.tf" }}
