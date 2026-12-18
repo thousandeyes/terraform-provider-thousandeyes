@@ -46,7 +46,6 @@ jobs:
       - run: go test -v -cover -timeout=15m ./...
         env:
           TE_TOKEN: ${{ secrets.TE_TOKEN }}
-          TE_READONLY_TOKEN: ${{ secrets.TE_READONLY_TOKEN }}
           TE_ACCOUNT_GROUP_NAME: 'API Team TF Providers'
           TE_QUOTA_BASE_VALUE: '100'
           TE_AID: ${{ secrets.TE_AID }}

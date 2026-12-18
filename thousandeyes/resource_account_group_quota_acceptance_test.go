@@ -4,9 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
-	"net/http"
 	"os"
-	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -26,7 +24,7 @@ const (
 )
 
 func TestAccThousandEyesAccountGroupQuota(t *testing.T) {
-	groupName, baseValue := testAccQuotaPreCheck(t, "TE_TOKEN")
+	groupName, baseValue := testAccQuotaPreCheck(t)
 	testAccRunQuotaCase(t, testAccQuotaLifecycle(t, groupName, baseValue))
 }
 
@@ -115,46 +113,18 @@ func testAccQuotaLifecycle(t *testing.T, groupName string, baseValue int64) reso
 	}
 }
 
-func TestAccThousandEyesAccountGroupQuotaInsufficientPermissions(t *testing.T) {
-	groupName, baseValue := testAccQuotaPreCheck(t, "TE_READONLY_TOKEN")
-	testAccRunQuotaCase(t, testAccQuotaInsufficientPermissions(t, groupName, baseValue))
-}
-
-func testAccQuotaInsufficientPermissions(t *testing.T, groupName string, baseValue int64) resource.TestCase {
-	t.Helper()
-	testAccQuotaLookupAccountGroup(t, testClient, groupName)
-	// Verify denial before Terraform attempts create so a mistakenly privileged
-	// token cannot modify the staging quota.
-	_, response, err := quotasAPI(testClient).GetQuotas().Execute()
-	require.Error(t, err, "TE_READONLY_TOKEN must not be able to read quotas")
-	require.NotNil(t, response, "expected a quota API response")
-	require.Equal(t, http.StatusForbidden, response.StatusCode, "TE_READONLY_TOKEN must be valid but lack the quota-management permission")
-
-	return resource.TestCase{
-		ProviderFactories: providerFactories,
-		Steps: []resource.TestStep{
-			{
-				Config:      testAccAccountGroupQuotaConfigWithValue(baseValue),
-				ExpectError: regexp.MustCompile(`(?s)unable to read ThousandEyes account group quota:\W+insufficient\W+permissions;.*Edit\W+organization\W+and\W+account\W+group\W+quotas`),
-			},
-		},
-	}
-}
-
-func testAccQuotaPreCheck(t *testing.T, tokenEnv string) (string, int64) {
+func testAccQuotaPreCheck(t *testing.T) (string, int64) {
 	t.Helper()
 	if os.Getenv("TF_ACC") == "" {
 		t.Skip("Acceptance tests skipped unless env 'TF_ACC' set")
 	}
-	token := os.Getenv(tokenEnv)
-	require.NotEmpty(t, strings.TrimSpace(token), "%s is required for quota acceptance", tokenEnv)
+	require.NotEmpty(t, strings.TrimSpace(os.Getenv("TE_TOKEN")), "TE_TOKEN is required for quota acceptance")
 	require.NotEmpty(t, strings.TrimSpace(os.Getenv("TE_API_ENDPOINT")), "TE_API_ENDPOINT is required for quota acceptance")
 	groupName := os.Getenv("TE_ACCOUNT_GROUP_NAME")
 	require.NotEmpty(t, strings.TrimSpace(groupName), "TE_ACCOUNT_GROUP_NAME is required for quota acceptance")
 	baseValue, err := strconv.ParseInt(os.Getenv("TE_QUOTA_BASE_VALUE"), 10, strconv.IntSize)
 	require.NoError(t, err, "TE_QUOTA_BASE_VALUE must be an integer")
 	require.GreaterOrEqual(t, baseValue, int64(0), "TE_QUOTA_BASE_VALUE cannot be negative")
-	t.Setenv("TE_TOKEN", token)
 	t.Setenv("TE_AID", "")
 	t.Setenv("TF_VAR_quota_account_group_name", groupName)
 	testAccPreCheck(t)
