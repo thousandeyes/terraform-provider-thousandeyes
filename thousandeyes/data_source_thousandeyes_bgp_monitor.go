@@ -4,8 +4,8 @@ import (
 	"fmt"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/bgpmonitors"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/client"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/bgpmonitors"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/client"
 )
 
 func dataSourceThousandeyesBGPMonitor() *schema.Resource {

@@ -5,8 +5,8 @@ import (
 	"log"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/agents"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/client"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/agents"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/client"
 )
 
 func dataSourceThousandeyesAgent() *schema.Resource {

@@ -7,7 +7,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/resource"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/tags"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/tags"
 )
 
 func TestAccThousandEyesTag(t *testing.T) {
