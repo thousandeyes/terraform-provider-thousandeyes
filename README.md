@@ -117,6 +117,19 @@ $ make build
 
 Follow the instructions to [install it as a plugin](https://developer.hashicorp.com/terraform/plugin#installing-a-plugin). After placing it into your plugins directory,  run `terraform init` to initialize it.
 
+### Quota acceptance tests
+
+Quota tests run in the existing acceptance job on same-repository pull requests. To run them locally, set `TF_ACC=1`, `TE_API_ENDPOINT=https://api.stg.thousandeyes.com/v7`, and the following environment variables:
+
+- `TE_TOKEN` (CI secret): can list account groups, read usage, and edit organization and account group quotas.
+- `TE_READONLY_TOKEN` (CI secret): can look up the same account group, but lacks `Edit organization and account group quotas`; `GET /quotas` must return HTTP 403.
+- `TE_ACCOUNT_GROUP_NAME`: name of the existing group to look up (`API Team TF Providers` in CI).
+- `TE_QUOTA_BASE_VALUE`: minimum starting quota for the test. The tests raise it as needed for existing quota or usage and use distinct values for update and drift.
+
+Run `go test -v -count=1 -run '^TestAccThousandEyesAccountGroupQuota' ./thousandeyes`.
+
+The group's organization must have a provisioned quota with capacity for the test values and at least one existing quota assignment on another account group. The tests temporarily modify the target assignment and restore its original value (or absence) during cleanup. Avoid concurrent runs against this fixture. Missing credentials or fixtures fail the suite.
+
 ## Maintainers
 This provider plugin is maintained by the ThousandEyes engineering team and accepts community contributions.
 

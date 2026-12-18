@@ -315,10 +315,7 @@ func accountGroupOrganizationID(apiClient *client.APIClient, accountGroupID stri
 	if errors.Is(listErr, errAccountGroupOrganizationOmitted) && errors.Is(getErr, errAccountGroupOrganizationOmitted) {
 		return "", errAccountGroupOrganizationOmitted
 	}
-	if listErr != nil {
-		return "", fmt.Errorf("%w: %v", listErr, getErr)
-	}
-	return "", getErr
+	return "", fmt.Errorf("%w: %v", listErr, getErr)
 }
 
 func accountGroupOrganizationIDFromGet(apiClient *client.APIClient, accountGroupID string) (string, error) {

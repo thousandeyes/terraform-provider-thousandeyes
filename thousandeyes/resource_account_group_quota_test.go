@@ -13,6 +13,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
+	"github.com/stretchr/testify/require"
 	"github.com/thousandeyes/thousandeyes-sdk-go/v4/client"
 	"github.com/thousandeyes/thousandeyes-sdk-go/v4/usage"
 )
@@ -495,28 +496,33 @@ func TestResourceAccountGroupQuotaReadMatchesOmittedOrganizationIDFromDetail(t *
 	}
 }
 
-func TestAccAccountGroupQuotaValuesUsesFixtureDefaults(t *testing.T) {
-	values := testAccChooseAccountGroupQuotaValues(t, &accountGroupQuotaSnapshot{}, "")
-	if values.create != 100 || values.update != 150 || values.drift != 200 {
-		t.Fatalf("values = %+v, want 100/150/200", values)
-	}
+func TestAccountGroupQuotaValuesUsesConfiguredBase(t *testing.T) {
+	values, err := testAccChooseAccountGroupQuotaValues(&accountGroupQuotaSnapshot{}, 400, 0)
+	require.NoError(t, err)
+	require.Equal(t, testAccAccountGroupQuotaValues{create: 400, update: 401, drift: 402}, values)
 }
 
-func TestAccAccountGroupQuotaValuesUsesAssignmentFloor(t *testing.T) {
+func TestAccountGroupQuotaValuesUsesAssignmentAndUsageFloors(t *testing.T) {
 	original := int64(12000)
-	values := testAccChooseAccountGroupQuotaValues(t, &accountGroupQuotaSnapshot{original: &original}, "")
-	if values.create != 12000 || values.update != 12050 || values.drift != 12100 {
-		t.Fatalf("values = %+v, want 12000/12050/12100", values)
-	}
+	snapshot := &accountGroupQuotaSnapshot{original: &original}
+	values, err := testAccChooseAccountGroupQuotaValues(snapshot, 100, 11000)
+	require.NoError(t, err)
+	require.Equal(t, testAccAccountGroupQuotaValues{create: 12000, update: 12001, drift: 12002}, values)
+	values, err = testAccChooseAccountGroupQuotaValues(snapshot, 100, 13000)
+	require.NoError(t, err)
+	require.Equal(t, testAccAccountGroupQuotaValues{create: 13000, update: 13001, drift: 13002}, values)
 }
 
-func TestAccAccountGroupQuotaConfigWithValueReplacesFixture(t *testing.T) {
-	got := testAccAccountGroupQuotaConfigWithValue("acceptance_resources/account_group_quota/basic.tf", 12000)
-	if !strings.Contains(got, "value            = 12000") {
-		t.Fatalf("config did not substitute value:\n%s", got)
-	}
-	if strings.Contains(got, "value            = 100") {
-		t.Fatalf("config still contains fixture value 100:\n%s", got)
+func TestAccountGroupQuotaConfigUsesParameterizedFixture(t *testing.T) {
+	got := testAccAccountGroupQuotaConfigWithValue(12000)
+	for _, reference := range []string{
+		"quota_value = 12000",
+		"local.quota_value",
+		"var.quota_account_group_name",
+		"data.thousandeyes_account_group.primary.org_id",
+		"data.thousandeyes_account_group.primary.aid",
+	} {
+		require.Contains(t, got, reference)
 	}
 }
 
@@ -620,11 +626,44 @@ func TestAccountGroupQuotaRestoreDoesNotWriteExternalChange(t *testing.T) {
 		values:   testAccAccountGroupQuotaValues{create: 100, update: 150, drift: 200},
 		armed:    true,
 	}
-	if err := snapshot.restoreWithClient(testQuotaAPIClient(server)); err != nil {
-		t.Fatalf("restoreWithClient() error = %v", err)
+	if err := snapshot.restoreWithClient(testQuotaAPIClient(server)); err == nil || !strings.Contains(err.Error(), "refusing to overwrite") {
+		t.Fatalf("restoreWithClient() did not report the external change: %v", err)
 	}
 	if assigned || unassigned {
 		t.Fatal("cleanup overwrote a quota value the test did not assign")
+	}
+}
+
+func TestAccountGroupQuotaRestorePreservesUnrelatedAssignment(t *testing.T) {
+	store := newQuotaAssignmentStore()
+	store.setOrganizationQuota("org-a", 1000)
+	store.setAccountGroup("ag-1", "org-a")
+	store.setAccountGroup("unrelated", "org-a")
+	store.assign("org-a", "unrelated", 75)
+	server := httptest.NewServer(store.handler(t))
+	defer server.Close()
+	apiClient := testQuotaAPIClient(server)
+
+	original := int64(100)
+	snapshot := &accountGroupQuotaSnapshot{
+		orgID:     "org-a",
+		aid:       "ag-1",
+		original:  &original,
+		unrelated: map[string]int64{"unrelated": 75},
+		armed:     true,
+	}
+
+	// Simulate restoring an assignment after Terraform removed it.
+	if err := snapshot.restoreWithClient(apiClient); err != nil {
+		t.Fatal(err)
+	}
+	store.assertAssignment(t, "org-a", "ag-1", original)
+	if err := snapshot.checkUnrelated(apiClient); err != nil {
+		t.Fatal(err)
+	}
+	store.assign("org-a", "unrelated", 76)
+	if err := snapshot.checkUnrelated(apiClient); err == nil {
+		t.Fatal("an unrelated quota change was not detected")
 	}
 }
 
@@ -1136,7 +1175,7 @@ func (s *quotaAssignmentStore) handler(t *testing.T) http.HandlerFunc {
 				http.Error(w, "not found", http.StatusNotFound)
 				return
 			}
-			_, _ = w.Write([]byte(fmt.Sprintf(`{"aid":%q,"orgId":%q}`, aid, orgID)))
+			_, _ = fmt.Fprintf(w, `{"aid":%q,"orgId":%q}`, aid, orgID)
 		case r.Method == http.MethodPost && r.URL.Path == "/quotas/account-groups/assign":
 			var body usage.OrganizationsQuotasAssign
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {

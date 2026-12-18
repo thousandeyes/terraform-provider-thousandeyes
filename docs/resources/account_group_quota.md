@@ -16,9 +16,13 @@ The API token must have the `Edit organization and account group quotas` managem
 ## Example Usage
 
 ```terraform
+data "thousandeyes_account_group" "sre" {
+  name = "SRE"
+}
+
 resource "thousandeyes_account_group_quota" "example" {
-  organization_id  = "12345"
-  account_group_id = "67890"
+  organization_id  = data.thousandeyes_account_group.sre.org_id
+  account_group_id = data.thousandeyes_account_group.sre.aid
   value            = 100
 }
 ```

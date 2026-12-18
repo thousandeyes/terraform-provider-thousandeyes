@@ -2,6 +2,9 @@ package thousandeyes
 
 import (
 	"fmt"
+	"maps"
+	"math"
+	"net/http"
 	"os"
 	"regexp"
 	"strconv"
@@ -10,18 +13,180 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/resource"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
+	"github.com/stretchr/testify/require"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/administrative"
 	"github.com/thousandeyes/thousandeyes-sdk-go/v4/client"
 	"github.com/thousandeyes/thousandeyes-sdk-go/v4/usage"
 )
 
-// Default fixture values from acceptance_resources/account_group_quota/{basic,update}.tf.
-// Live tests raise these when the account group's current assignment or usage is higher,
-// because the API rejects a quota below units already consumed.
 const (
-	testAccAccountGroupQuotaCreateValue int64 = 100
-	testAccAccountGroupQuotaUpdateValue int64 = 150
-	testAccAccountGroupQuotaDriftValue  int64 = 200
+	testAccQuotaDataSourceName = "data.thousandeyes_account_group.primary"
+	testAccQuotaResourceName   = "thousandeyes_account_group_quota.primary"
+	testAccQuotaBasicFixture   = "acceptance_resources/account_group_quota/basic.tf"
 )
+
+func TestAccThousandEyesAccountGroupQuota(t *testing.T) {
+	groupName, baseValue := testAccQuotaPreCheck(t, "TE_TOKEN")
+	testAccRunQuotaCase(t, testAccQuotaLifecycle(t, groupName, baseValue))
+}
+
+func testAccQuotaLifecycle(t *testing.T, groupName string, baseValue int64) resource.TestCase {
+	t.Helper()
+	apiClient := testClient
+	group := testAccQuotaLookupAccountGroup(t, apiClient, groupName)
+	orgID, aid := group.GetOrgId(), group.GetAid()
+	snapshot := testAccPrepareAccountGroupQuota(t, orgID, aid, baseValue)
+	values := snapshot.values
+	basic := testAccAccountGroupQuotaConfigWithValue(values.create)
+	updated := testAccAccountGroupQuotaConfigWithValue(values.update)
+	removed := testAccAccountGroupQuotaConfig("acceptance_resources/account_group_quota/remove_primary.tf")
+
+	checkUnrelated := func(_ *terraform.State) error { return snapshot.checkUnrelated(apiClient) }
+	checkQuota := func(value int64) resource.TestCheckFunc {
+		return resource.ComposeTestCheckFunc(
+			resource.TestCheckResourceAttr(testAccQuotaDataSourceName, "name", groupName),
+			resource.TestCheckResourceAttr(testAccQuotaDataSourceName, "aid", aid),
+			resource.TestCheckResourceAttr(testAccQuotaDataSourceName, "org_id", orgID),
+			resource.TestCheckResourceAttr(testAccQuotaDataSourceName, "organization_name", group.GetOrganizationName()),
+			resource.TestCheckResourceAttr(testAccQuotaResourceName, "id", accountGroupQuotaID(orgID, aid)),
+			resource.TestCheckResourceAttr(testAccQuotaResourceName, "organization_id", orgID),
+			resource.TestCheckResourceAttr(testAccQuotaResourceName, "account_group_id", aid),
+			resource.TestCheckResourceAttr(testAccQuotaResourceName, "value", strconv.FormatInt(value, 10)),
+			testAccCheckAccountGroupQuotaValue(orgID, aid, value),
+			checkUnrelated,
+		)
+	}
+
+	return resource.TestCase{
+		ProviderFactories: providerFactories,
+		CheckDestroy:      testAccCheckAccountGroupQuotaDestroy,
+		Steps: []resource.TestStep{
+			{
+				PreConfig: func() {
+					require.NoError(t, snapshot.checkOriginal(apiClient))
+					require.NoError(t, snapshot.checkUnrelated(apiClient))
+					snapshot.armCleanup(t, apiClient)
+					if snapshot.original != nil {
+						// Start absent so create exercises a new assignment.
+						require.NoError(t, unassignAccountGroupQuota(apiClient, orgID, aid))
+						require.NoError(t, testAccCheckAccountGroupQuotaAbsent(orgID, aid))
+						require.NoError(t, snapshot.checkUnrelated(apiClient))
+					}
+				},
+				Config: basic,
+				Check:  checkQuota(values.create),
+			},
+			{
+				RefreshState: true,
+				Check:        checkQuota(values.create),
+			},
+			{
+				Config: updated,
+				Check:  checkQuota(values.update),
+			},
+			{
+				ResourceName:      testAccQuotaResourceName,
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+			{
+				PreConfig: func() {
+					require.NoError(t, assignAccountGroupQuota(apiClient, orgID, aid, values.drift))
+					require.NoError(t, testAccCheckAccountGroupQuotaValue(orgID, aid, values.drift)(nil))
+					require.NoError(t, snapshot.checkUnrelated(apiClient))
+				},
+				Config:             updated,
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: true,
+			},
+			{
+				Config: updated,
+				Check:  checkQuota(values.update),
+			},
+			{
+				Config: removed,
+				Check: resource.ComposeTestCheckFunc(
+					func(_ *terraform.State) error { return testAccCheckAccountGroupQuotaAbsent(orgID, aid) },
+					testAccCheckNoManagedAccountGroupQuota(testAccQuotaResourceName),
+					checkUnrelated,
+				),
+			},
+		},
+	}
+}
+
+func TestAccThousandEyesAccountGroupQuotaInsufficientPermissions(t *testing.T) {
+	groupName, baseValue := testAccQuotaPreCheck(t, "TE_READONLY_TOKEN")
+	testAccRunQuotaCase(t, testAccQuotaInsufficientPermissions(t, groupName, baseValue))
+}
+
+func testAccQuotaInsufficientPermissions(t *testing.T, groupName string, baseValue int64) resource.TestCase {
+	t.Helper()
+	testAccQuotaLookupAccountGroup(t, testClient, groupName)
+	// Verify denial before Terraform attempts create so a mistakenly privileged
+	// token cannot modify the staging quota.
+	_, response, err := quotasAPI(testClient).GetQuotas().Execute()
+	require.Error(t, err, "TE_READONLY_TOKEN must not be able to read quotas")
+	require.NotNil(t, response, "expected a quota API response")
+	require.Equal(t, http.StatusForbidden, response.StatusCode, "TE_READONLY_TOKEN must be valid but lack the quota-management permission")
+
+	return resource.TestCase{
+		ProviderFactories: providerFactories,
+		Steps: []resource.TestStep{
+			{
+				Config:      testAccAccountGroupQuotaConfigWithValue(baseValue),
+				ExpectError: regexp.MustCompile(`(?s)unable to read ThousandEyes account group quota:\W+insufficient\W+permissions;.*Edit\W+organization\W+and\W+account\W+group\W+quotas`),
+			},
+		},
+	}
+}
+
+func testAccQuotaPreCheck(t *testing.T, tokenEnv string) (string, int64) {
+	t.Helper()
+	if os.Getenv("TF_ACC") == "" {
+		t.Skip("Acceptance tests skipped unless env 'TF_ACC' set")
+	}
+	token := os.Getenv(tokenEnv)
+	require.NotEmpty(t, strings.TrimSpace(token), "%s is required for quota acceptance", tokenEnv)
+	require.NotEmpty(t, strings.TrimSpace(os.Getenv("TE_API_ENDPOINT")), "TE_API_ENDPOINT is required for quota acceptance")
+	groupName := os.Getenv("TE_ACCOUNT_GROUP_NAME")
+	require.NotEmpty(t, strings.TrimSpace(groupName), "TE_ACCOUNT_GROUP_NAME is required for quota acceptance")
+	baseValue, err := strconv.ParseInt(os.Getenv("TE_QUOTA_BASE_VALUE"), 10, strconv.IntSize)
+	require.NoError(t, err, "TE_QUOTA_BASE_VALUE must be an integer")
+	require.GreaterOrEqual(t, baseValue, int64(0), "TE_QUOTA_BASE_VALUE cannot be negative")
+	t.Setenv("TE_TOKEN", token)
+	t.Setenv("TE_AID", "")
+	t.Setenv("TF_VAR_quota_account_group_name", groupName)
+	testAccPreCheck(t)
+	return groupName, baseValue
+}
+
+func testAccRunQuotaCase(t *testing.T, testCase resource.TestCase) {
+	t.Helper()
+	// The fixtures are already loaded, so the SDK needn't symlink any files.
+	t.Chdir(t.TempDir())
+	resource.Test(t, testCase)
+}
+
+// Resolve the fixture independently for API preflight, verification, and cleanup.
+// Terraform itself gets both quota IDs from the data source in the HCL fixture.
+func testAccQuotaLookupAccountGroup(t *testing.T, apiClient *client.APIClient, groupName string) administrative.AccountGroupInfo {
+	t.Helper()
+	resp, _, err := accountGroupsAPI(apiClient).GetAccountGroups().Execute()
+	require.NoError(t, err, "could not list account groups")
+	var matches []administrative.AccountGroupInfo
+	for _, group := range resp.GetAccountGroups() {
+		if group.GetAccountGroupName() == groupName {
+			matches = append(matches, group)
+		}
+	}
+	require.Len(t, matches, 1, "expected one account group named %q", groupName)
+	group := matches[0]
+	require.NotEmpty(t, group.GetAid(), "account group is missing aid")
+	require.NotEmpty(t, group.GetOrgId(), "account group is missing orgId")
+	require.NotEmpty(t, group.GetOrganizationName(), "account group is missing organizationName")
+	return group
+}
 
 type testAccAccountGroupQuotaValues struct {
 	create int64
@@ -29,166 +194,16 @@ type testAccAccountGroupQuotaValues struct {
 	drift  int64
 }
 
-func TestAccThousandEyesAccountGroupQuota(t *testing.T) {
-	testAccRequireQuotaAcceptance(t)
-	orgID, aid := testAccAccountGroupQuotaIDs(t)
-	testAccPreCheck(t)
-	_, values := testAccPrepareAccountGroupQuota(t, orgID, aid, true)
-
-	var primaryID string
-	basic := testAccAccountGroupQuotaConfigWithValue("acceptance_resources/account_group_quota/basic.tf", values.create)
-	updated := testAccAccountGroupQuotaConfigWithValue("acceptance_resources/account_group_quota/update.tf", values.update)
-	removed := testAccAccountGroupQuotaConfig("acceptance_resources/account_group_quota/remove_primary.tf")
-
-	resource.Test(t, resource.TestCase{
-		PreCheck:          func() { testAccPreCheck(t) },
-		ProviderFactories: providerFactories,
-		CheckDestroy:      testAccCheckAccountGroupQuotaDestroy,
-		Steps: []resource.TestStep{
-			{
-				Config: basic,
-				Check: resource.ComposeTestCheckFunc(
-					testAccCheckResourceExistsAndStoreID("thousandeyes_account_group_quota.primary", &primaryID),
-					resource.TestCheckResourceAttr("thousandeyes_account_group_quota.primary", "organization_id", orgID),
-					resource.TestCheckResourceAttr("thousandeyes_account_group_quota.primary", "account_group_id", aid),
-					resource.TestCheckResourceAttr("thousandeyes_account_group_quota.primary", "value", strconv.FormatInt(values.create, 10)),
-					testAccCheckAccountGroupQuotaValue(orgID, aid, values.create),
-				),
-			},
-			{
-				RefreshState: true,
-				Check: resource.ComposeTestCheckFunc(
-					resource.TestCheckResourceAttr("thousandeyes_account_group_quota.primary", "value", strconv.FormatInt(values.create, 10)),
-				),
-			},
-			{
-				Config: updated,
-				Check: resource.ComposeTestCheckFunc(
-					testAccCheckDependentResourceHasCorrectID("thousandeyes_account_group_quota.primary", "id", &primaryID),
-					resource.TestCheckResourceAttr("thousandeyes_account_group_quota.primary", "value", strconv.FormatInt(values.update, 10)),
-					testAccCheckAccountGroupQuotaValue(orgID, aid, values.update),
-				),
-			},
-			{
-				ResourceName:      "thousandeyes_account_group_quota.primary",
-				ImportState:       true,
-				ImportStateVerify: true,
-			},
-			{
-				Config: removed,
-				Check: resource.ComposeTestCheckFunc(
-					func(_ *terraform.State) error { return testAccCheckAccountGroupQuotaAbsent(orgID, aid) },
-					testAccCheckNoManagedAccountGroupQuota("thousandeyes_account_group_quota.primary"),
-				),
-			},
-		},
-	})
-}
-
-func TestAccThousandEyesAccountGroupQuotaDrift(t *testing.T) {
-	testAccRequireQuotaAcceptance(t)
-	orgID, aid := testAccAccountGroupQuotaIDs(t)
-	testAccPreCheck(t)
-	_, values := testAccPrepareAccountGroupQuota(t, orgID, aid, true)
-	config := testAccAccountGroupQuotaConfigWithValue("acceptance_resources/account_group_quota/basic.tf", values.create)
-
-	resource.Test(t, resource.TestCase{
-		PreCheck:          func() { testAccPreCheck(t) },
-		ProviderFactories: providerFactories,
-		CheckDestroy:      testAccCheckAccountGroupQuotaDestroy,
-		Steps: []resource.TestStep{
-			{
-				Config: config,
-			},
-			{
-				PreConfig: func() {
-					if err := assignAccountGroupQuota(testClient, orgID, aid, values.drift); err != nil {
-						t.Fatalf("failed to introduce quota drift: %v", err)
-					}
-				},
-				Config:             config,
-				PlanOnly:           true,
-				ExpectNonEmptyPlan: true,
-			},
-		},
-	})
-}
-
-func TestAccThousandEyesAccountGroupQuotaInsufficientPermissions(t *testing.T) {
-	token := os.Getenv("TE_READONLY_TOKEN")
-	orgID := os.Getenv("TE_ORG_ID")
-	aid := os.Getenv("TE_AID")
-	if token == "" {
-		t.Skip("TE_READONLY_TOKEN must be set to a token without quota-management permission")
-	}
-	if orgID == "" || aid == "" {
-		t.Skip("TE_ORG_ID and TE_AID are required")
-	}
-
-	config := testAccAccountGroupQuotaConfig("acceptance_resources/account_group_quota/basic.tf")
-
-	resource.Test(t, resource.TestCase{
-		PreCheck: func() {
-			testAccPreCheck(t)
-			// restore=false: this test must not write, so cleanup is not armed.
-			testAccPrepareAccountGroupQuota(t, orgID, aid, false)
-			t.Setenv("TE_TOKEN", token)
-		},
-		ProviderFactories: providerFactories,
-		Steps: []resource.TestStep{
-			{
-				Config: config,
-				// Create reads GET /quotas first. A token without quota-edit usually 403s
-				// there with the quota-edit message. If GET /quotas omits orgId on the
-				// target assignment, create falls back to the Account Groups API.
-				ExpectError: regexp.MustCompile("insufficient permissions"),
-			},
-		},
-	})
-}
-
-func testAccRequireQuotaAcceptance(t *testing.T) {
-	t.Helper()
-	if os.Getenv("TF_ACC") == "" {
-		t.Skip("Acceptance tests skipped unless env 'TF_ACC' set")
-	}
-}
-
-func testAccAccountGroupQuotaIDs(t *testing.T) (string, string) {
-	t.Helper()
-	orgID := os.Getenv("TE_ORG_ID")
-	aid := os.Getenv("TE_AID")
-	if orgID == "" || aid == "" {
-		t.Skip("TE_ORG_ID and TE_AID must identify the Terraform providers organization and account group")
-	}
-	return orgID, aid
-}
-
-func testAccVerifyAccountGroupOrganization(t *testing.T, orgID, aid string) {
-	t.Helper()
-	got, err := accountGroupOrganizationID(testClient, aid)
-	if err != nil {
-		t.Fatalf("could not verify account group %s organization: %v", aid, err)
-	}
-	if got != orgID {
-		t.Fatalf("TE_AID %s belongs to organization %s, but TE_ORG_ID is %s", aid, got, orgID)
-	}
-}
-
 func testAccAccountGroupQuotaConfig(path string) string {
 	content, err := os.ReadFile(path)
 	if err != nil {
 		panic(err)
 	}
-	config := string(content)
-	config = strings.ReplaceAll(config, "\"TE_ORG_ID\"", strconv.Quote(os.Getenv("TE_ORG_ID")))
-	config = strings.ReplaceAll(config, "\"TE_AID\"", strconv.Quote(os.Getenv("TE_AID")))
-	return config
+	return string(content)
 }
 
-func testAccAccountGroupQuotaConfigWithValue(path string, value int64) string {
-	config := testAccAccountGroupQuotaConfig(path)
-	return regexp.MustCompile(`(?m)^\s*value\s*=\s*\d+\s*$`).ReplaceAllString(config, fmt.Sprintf("  value            = %d", value))
+func testAccAccountGroupQuotaConfigWithValue(value int64) string {
+	return fmt.Sprintf("%s\nlocals {\n  quota_value = %d\n}\n", testAccAccountGroupQuotaConfig(testAccQuotaBasicFixture), value)
 }
 
 type accountGroupQuotaSnapshot struct {
@@ -197,52 +212,59 @@ type accountGroupQuotaSnapshot struct {
 	orgQuota    usage.Quota
 	hasOrgQuota bool
 	original    *int64
+	unrelated   map[string]int64
 	values      testAccAccountGroupQuotaValues
 	armed       bool
 }
 
-// testAccPrepareAccountGroupQuota snapshots the target assignment. restore is true
-// only for tests that assign a quota: those check remaining capacity and arm cleanup.
-// A denied request passes restore=false so cleanup cannot write.
-func testAccPrepareAccountGroupQuota(t *testing.T, orgID, aid string, restore bool) (*accountGroupQuotaSnapshot, testAccAccountGroupQuotaValues) {
+func testAccPrepareAccountGroupQuota(t *testing.T, orgID, aid string, baseValue int64) *accountGroupQuotaSnapshot {
 	t.Helper()
-	testAccVerifyAccountGroupOrganization(t, orgID, aid)
 	snapshot := testAccSnapshotAccountGroupQuota(t, orgID, aid)
-	values := testAccChooseAccountGroupQuotaValues(t, snapshot, aid)
-	snapshot.values = values
-	if restore {
-		testAccRequirePreprovisionedQuota(t, snapshot, aid, values.drift)
-		snapshot.armCleanup(t)
+	usageFloor := testAccAccountGroupCloudUnitsUsed(t, aid)
+	if snapshot.original != nil && *snapshot.original < usageFloor {
+		t.Fatalf("account group %s has quota %d below its usage floor of %d; the original quota may not be restorable", aid, *snapshot.original, usageFloor)
 	}
-	return snapshot, values
+	values, err := testAccChooseAccountGroupQuotaValues(snapshot, baseValue, usageFloor)
+	require.NoError(t, err)
+	snapshot.values = values
+	testAccRequirePreprovisionedQuota(t, snapshot, aid, snapshot.values.drift)
+	unrelated, err := unrelatedAccountGroupQuotaValues(snapshot.orgQuota, aid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(unrelated) == 0 {
+		t.Fatalf("organization %s must have at least one unrelated account-group quota assignment", orgID)
+	}
+	snapshot.unrelated = unrelated
+	return snapshot
 }
 
-func testAccChooseAccountGroupQuotaValues(t *testing.T, snapshot *accountGroupQuotaSnapshot, aid string) testAccAccountGroupQuotaValues {
-	t.Helper()
-	create := testAccAccountGroupQuotaCreateValue
+func testAccChooseAccountGroupQuotaValues(snapshot *accountGroupQuotaSnapshot, baseValue, usageFloor int64) (testAccAccountGroupQuotaValues, error) {
+	create := max(baseValue, usageFloor)
 	if snapshot != nil && snapshot.original != nil && *snapshot.original > create {
 		create = *snapshot.original
 	}
-	if used := testAccAccountGroupCloudUnitsUsed(t, aid); used > create {
-		create = used
+	if create > int64(math.MaxInt)-2 {
+		return testAccAccountGroupQuotaValues{}, fmt.Errorf("quota %d leaves no room for distinct update and drift values", create)
 	}
+	// Adjacent values prove update and drift without consuming extra quota headroom.
 	return testAccAccountGroupQuotaValues{
 		create: create,
-		update: create + (testAccAccountGroupQuotaUpdateValue - testAccAccountGroupQuotaCreateValue),
-		drift:  create + (testAccAccountGroupQuotaDriftValue - testAccAccountGroupQuotaCreateValue),
-	}
+		update: create + 1,
+		drift:  create + 2,
+	}, nil
 }
 
 func testAccAccountGroupCloudUnitsUsed(t *testing.T, aid string) int64 {
 	t.Helper()
-	if testClient == nil || aid == "" {
-		return 0
-	}
 	// GET /usage?aid=... uses aid as organization context. cloudUnitsUsed is still
 	// organization-wide. Expand tests and sum units for this account group only.
 	resp, _, err := (*usage.UsageAPIService)(&testClient.Common).GetUsage().Aid(aid).Expand([]usage.ExpandUsageOptions{usage.EXPANDUSAGEOPTIONS_TEST}).Execute()
-	if err != nil || resp == nil {
-		return 0
+	if err != nil {
+		t.Fatalf("could not read usage for account group %s: %v", aid, err)
+	}
+	if details, ok := resp.GetUsageOk(); !ok || details == nil {
+		t.Fatalf("usage response for account group %s is missing usage details", aid)
 	}
 	return accountGroupCloudUnitsUsedFromUsage(resp, aid)
 }
@@ -307,22 +329,65 @@ func testAccSnapshotAccountGroupQuota(t *testing.T, orgID, aid string) *accountG
 	return snapshot
 }
 
-func (s *accountGroupQuotaSnapshot) armCleanup(t *testing.T) {
+func (s *accountGroupQuotaSnapshot) armCleanup(t *testing.T, apiClient *client.APIClient) {
 	t.Helper()
-	if s == nil {
-		return
-	}
 	s.armed = true
 	t.Cleanup(func() {
-		s.restore(t)
+		if err := s.restoreWithClient(apiClient); err != nil {
+			t.Error(err)
+		}
+		if err := s.checkUnrelated(apiClient); err != nil {
+			t.Error(err)
+		}
 	})
 }
 
-func (s *accountGroupQuotaSnapshot) restore(t *testing.T) {
-	t.Helper()
-	if err := s.restoreWithClient(testClient); err != nil {
-		t.Errorf("%v", err)
+func (s *accountGroupQuotaSnapshot) checkOriginal(apiClient *client.APIClient) error {
+	current, found, err := readAccountGroupQuotaAssignment(apiClient, s.orgID, s.aid)
+	if err != nil {
+		return fmt.Errorf("failed to verify original quota for account group %s: %w", s.aid, err)
 	}
+	if !accountGroupQuotaMatchesSnapshot(found, current, s.original) {
+		return fmt.Errorf("account group %s quota does not match its original assignment", s.aid)
+	}
+	return nil
+}
+
+func (s *accountGroupQuotaSnapshot) checkUnrelated(apiClient *client.APIClient) error {
+	resp, err := readAccountGroupQuotas(apiClient)
+	if err != nil {
+		return err
+	}
+	quota, ok := findOrganizationQuota(resp, s.orgID)
+	if !ok {
+		return fmt.Errorf("organization quota %s disappeared while verifying unrelated assignments", s.orgID)
+	}
+	current, err := unrelatedAccountGroupQuotaValues(quota, s.aid)
+	if err != nil {
+		return err
+	}
+	if !maps.Equal(current, s.unrelated) {
+		return fmt.Errorf("unrelated account-group quotas changed in organization %s: got %v, originally %v", s.orgID, current, s.unrelated)
+	}
+	return nil
+}
+
+func unrelatedAccountGroupQuotaValues(quota usage.Quota, aid string) (map[string]int64, error) {
+	assignments := make(map[string]int64)
+	for _, assignment := range quota.GetAccountGroupQuotas() {
+		otherAid := assignment.GetAid()
+		if otherAid == aid {
+			continue
+		}
+		if otherAid == "" || !assignment.HasValue() {
+			return nil, fmt.Errorf("unrelated account-group quota assignment is missing an aid or a value")
+		}
+		if _, exists := assignments[otherAid]; exists {
+			return nil, fmt.Errorf("duplicate unrelated quota assignment for account group %s", otherAid)
+		}
+		assignments[otherAid] = assignment.GetValue()
+	}
+	return assignments, nil
 }
 
 func (s *accountGroupQuotaSnapshot) restoreWithClient(apiClient *client.APIClient) error {
@@ -336,7 +401,7 @@ func (s *accountGroupQuotaSnapshot) restoreWithClient(apiClient *client.APIClien
 	action := accountGroupQuotaRestoreAction(found, current, s.original)
 	if action == restoreQuotaAssign || action == restoreQuotaUnassign {
 		if !accountGroupQuotaChangeMadeByTest(found, current, s.original, s.values) {
-			return nil
+			return fmt.Errorf("quota for account group %s changed to a value not assigned by the test; refusing to overwrite it", s.aid)
 		}
 	}
 	switch action {
@@ -348,19 +413,16 @@ func (s *accountGroupQuotaSnapshot) restoreWithClient(apiClient *client.APIClien
 		if err := unassignAccountGroupQuota(apiClient, s.orgID, s.aid); err != nil {
 			return fmt.Errorf("failed to restore absent quota for account group %s: %w", s.aid, err)
 		}
-		return nil
 	case restoreQuotaAssign:
 		if err := assignAccountGroupQuota(apiClient, s.orgID, s.aid, *s.original); err != nil {
 			return fmt.Errorf("failed to restore quota %d for account group %s: %w", *s.original, s.aid, err)
 		}
-		return nil
-	default:
-		return nil
 	}
+	return s.checkOriginal(apiClient)
 }
 
 func readAccountGroupQuotaAssignment(apiClient *client.APIClient, orgID, aid string) (*int64, bool, error) {
-	resp, _, err := quotasAPI(apiClient).GetQuotas().Execute()
+	resp, err := readAccountGroupQuotas(apiClient)
 	if err != nil {
 		return nil, false, err
 	}
