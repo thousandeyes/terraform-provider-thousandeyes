@@ -127,7 +127,7 @@ The quota lifecycle test runs in the existing acceptance job on same-repository 
 
 Run `go test -v -count=1 -run '^TestAccThousandEyesAccountGroupQuota$' ./thousandeyes`.
 
-The group's organization must have a provisioned quota with capacity for the test values and at least one existing quota assignment on another account group. The test temporarily modifies the target assignment and restores its original value (or absence) during cleanup. Avoid concurrent runs against this fixture. Missing credentials or fixtures fail the test.
+At least one other account group in the same organization must have an existing quota assignment visible to `TE_TOKEN`. The test verifies that other account-group assignments stay unchanged, even if `GET /quotas` omits the organization quota. Staging must accept the requested account-group quota values. The test temporarily modifies the target assignment and restores its original value (or absence) during cleanup. Avoid concurrent runs against this fixture. Missing credentials or fixtures fail the test.
 
 ## Maintainers
 This provider plugin is maintained by the ThousandEyes engineering team and accepts community contributions.

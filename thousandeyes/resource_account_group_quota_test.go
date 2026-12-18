@@ -634,30 +634,43 @@ func TestAccountGroupQuotaRestoreDoesNotWriteExternalChange(t *testing.T) {
 	}
 }
 
-func TestAccountGroupQuotaRestorePreservesUnrelatedAssignment(t *testing.T) {
+func TestAccountGroupQuotaFixtureWithoutOrganizationQuota(t *testing.T) {
+	const original int64 = 100
 	store := newQuotaAssignmentStore()
-	store.setOrganizationQuota("org-a", 1000)
 	store.setAccountGroup("ag-1", "org-a")
 	store.setAccountGroup("unrelated", "org-a")
+	store.setAccountGroup("other-org", "org-b")
+	store.assign("org-a", "ag-1", original)
 	store.assign("org-a", "unrelated", 75)
-	server := httptest.NewServer(store.handler(t))
+	store.assign("org-b", "other-org", 50)
+	quotaHandler := store.handler(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/usage" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, `{"usage":{"tests":[{"aid":"ag-1","cloudUnitsUsed":90}]}}`)
+			return
+		}
+		quotaHandler.ServeHTTP(w, r)
+	}))
 	defer server.Close()
 	apiClient := testQuotaAPIClient(server)
 
-	original := int64(100)
-	snapshot := &accountGroupQuotaSnapshot{
-		orgID:     "org-a",
-		aid:       "ag-1",
-		original:  &original,
-		unrelated: map[string]int64{"unrelated": 75},
-		armed:     true,
+	snapshot := testAccPrepareAccountGroupQuota(t, apiClient, "org-a", "ag-1", 80)
+	if snapshot.original == nil || *snapshot.original != original || snapshot.values.drift != original+2 {
+		t.Fatalf("unexpected target quota snapshot: original %v, test values %+v", snapshot.original, snapshot.values)
 	}
+	if got, ok := snapshot.unrelated["unrelated"]; len(snapshot.unrelated) != 1 || !ok || got != 75 {
+		t.Fatalf("unexpected unrelated quota snapshot: %v", snapshot.unrelated)
+	}
+	snapshot.armed = true
 
 	// Simulate restoring an assignment after Terraform removed it.
+	store.unassign("org-a", "ag-1")
 	if err := snapshot.restoreWithClient(apiClient); err != nil {
 		t.Fatal(err)
 	}
 	store.assertAssignment(t, "org-a", "ag-1", original)
+	store.assign("org-b", "other-org", 51)
 	if err := snapshot.checkUnrelated(apiClient); err != nil {
 		t.Fatal(err)
 	}
@@ -1215,23 +1228,29 @@ func (s *quotaAssignmentStore) quotasJSON() []byte {
 		Value int64  `json:"value"`
 		Aid   string `json:"aid"`
 	}
+	type organizationQuota struct {
+		Value int64  `json:"value"`
+		OrgID string `json:"orgId"`
+	}
 	type quota struct {
-		OrganizationQuota struct {
-			Value int64  `json:"value"`
-			OrgID string `json:"orgId"`
-		} `json:"organizationQuota"`
-		AccountGroupQuotas []assignment `json:"accountGroupQuotas"`
+		OrganizationQuota  *organizationQuota `json:"organizationQuota,omitempty"`
+		AccountGroupQuotas []assignment       `json:"accountGroupQuotas"`
+	}
+	byOrg := make(map[string]quota)
+	for orgID, orgValue := range s.orgQuota {
+		byOrg[orgID] = quota{OrganizationQuota: &organizationQuota{Value: orgValue, OrgID: orgID}}
+	}
+	for orgID, assignments := range s.assignments {
+		item := byOrg[orgID]
+		for aid, value := range assignments {
+			item.AccountGroupQuotas = append(item.AccountGroupQuotas, assignment{Value: value, Aid: aid})
+		}
+		byOrg[orgID] = item
 	}
 	payload := struct {
 		Quotas []quota `json:"quotas"`
 	}{}
-	for orgID, orgValue := range s.orgQuota {
-		item := quota{}
-		item.OrganizationQuota.Value = orgValue
-		item.OrganizationQuota.OrgID = orgID
-		for aid, value := range s.assignments[orgID] {
-			item.AccountGroupQuotas = append(item.AccountGroupQuotas, assignment{Value: value, Aid: aid})
-		}
+	for _, item := range byOrg {
 		payload.Quotas = append(payload.Quotas, item)
 	}
 	body, err := json.Marshal(payload)

@@ -33,7 +33,7 @@ func testAccQuotaLifecycle(t *testing.T, groupName string, baseValue int64) reso
 	apiClient := testClient
 	group := testAccQuotaLookupAccountGroup(t, apiClient, groupName)
 	orgID, aid := group.GetOrgId(), group.GetAid()
-	snapshot := testAccPrepareAccountGroupQuota(t, orgID, aid, baseValue)
+	snapshot := testAccPrepareAccountGroupQuota(t, apiClient, orgID, aid, baseValue)
 	values := snapshot.values
 	basic := testAccAccountGroupQuotaConfigWithValue(values.create)
 	updated := testAccAccountGroupQuotaConfigWithValue(values.update)
@@ -177,35 +177,24 @@ func testAccAccountGroupQuotaConfigWithValue(value int64) string {
 }
 
 type accountGroupQuotaSnapshot struct {
-	orgID       string
-	aid         string
-	orgQuota    usage.Quota
-	hasOrgQuota bool
-	original    *int64
-	unrelated   map[string]int64
-	values      testAccAccountGroupQuotaValues
-	armed       bool
+	orgID     string
+	aid       string
+	original  *int64
+	unrelated map[string]int64
+	values    testAccAccountGroupQuotaValues
+	armed     bool
 }
 
-func testAccPrepareAccountGroupQuota(t *testing.T, orgID, aid string, baseValue int64) *accountGroupQuotaSnapshot {
+func testAccPrepareAccountGroupQuota(t *testing.T, apiClient *client.APIClient, orgID, aid string, baseValue int64) *accountGroupQuotaSnapshot {
 	t.Helper()
-	snapshot := testAccSnapshotAccountGroupQuota(t, orgID, aid)
-	usageFloor := testAccAccountGroupCloudUnitsUsed(t, aid)
+	snapshot := testAccSnapshotAccountGroupQuota(t, apiClient, orgID, aid)
+	usageFloor := testAccAccountGroupCloudUnitsUsed(t, apiClient, aid)
 	if snapshot.original != nil && *snapshot.original < usageFloor {
 		t.Fatalf("account group %s has quota %d below its usage floor of %d; the original quota may not be restorable", aid, *snapshot.original, usageFloor)
 	}
 	values, err := testAccChooseAccountGroupQuotaValues(snapshot, baseValue, usageFloor)
 	require.NoError(t, err)
 	snapshot.values = values
-	testAccRequirePreprovisionedQuota(t, snapshot, aid, snapshot.values.drift)
-	unrelated, err := unrelatedAccountGroupQuotaValues(snapshot.orgQuota, aid)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(unrelated) == 0 {
-		t.Fatalf("organization %s must have at least one unrelated account-group quota assignment", orgID)
-	}
-	snapshot.unrelated = unrelated
 	return snapshot
 }
 
@@ -225,11 +214,11 @@ func testAccChooseAccountGroupQuotaValues(snapshot *accountGroupQuotaSnapshot, b
 	}, nil
 }
 
-func testAccAccountGroupCloudUnitsUsed(t *testing.T, aid string) int64 {
+func testAccAccountGroupCloudUnitsUsed(t *testing.T, apiClient *client.APIClient, aid string) int64 {
 	t.Helper()
 	// GET /usage?aid=... uses aid as organization context. cloudUnitsUsed is still
 	// organization-wide. Expand tests and sum units for this account group only.
-	resp, _, err := (*usage.UsageAPIService)(&testClient.Common).GetUsage().Aid(aid).Expand([]usage.ExpandUsageOptions{usage.EXPANDUSAGEOPTIONS_TEST}).Execute()
+	resp, _, err := (*usage.UsageAPIService)(&apiClient.Common).GetUsage().Aid(aid).Expand([]usage.ExpandUsageOptions{usage.EXPANDUSAGEOPTIONS_TEST}).Execute()
 	if err != nil {
 		t.Fatalf("could not read usage for account group %s: %v", aid, err)
 	}
@@ -267,25 +256,19 @@ func accountGroupCloudUnitsUsedFromUsage(resp *usage.Usage, aid string) int64 {
 	return used
 }
 
-func testAccSnapshotAccountGroupQuota(t *testing.T, orgID, aid string) *accountGroupQuotaSnapshot {
+func testAccSnapshotAccountGroupQuota(t *testing.T, apiClient *client.APIClient, orgID, aid string) *accountGroupQuotaSnapshot {
 	t.Helper()
-	if testClient == nil {
+	if apiClient == nil {
 		t.Fatal("test client is not configured")
 	}
-	resp, _, err := quotasAPI(testClient).GetQuotas().Execute()
-	if err != nil {
-		t.Fatalf("failed to snapshot account group quotas: %v", err)
-	}
+	resp, err := readAccountGroupQuotas(apiClient)
+	require.NoError(t, err, "failed to snapshot account group quotas")
 
 	snapshot := &accountGroupQuotaSnapshot{
 		orgID: orgID,
 		aid:   aid,
 	}
-	if quota, ok := findOrganizationQuota(resp, orgID); ok {
-		snapshot.orgQuota = quota
-		snapshot.hasOrgQuota = true
-	}
-	assignment, found, lookupErr := lookupAccountGroupQuotaAssignment(testClient, resp, orgID, aid)
+	assignment, found, lookupErr := lookupAccountGroupQuotaAssignment(apiClient, resp, orgID, aid)
 	if lookupErr != nil {
 		t.Fatalf("failed to snapshot quota for account group %s: %v", aid, lookupErr)
 	}
@@ -296,6 +279,9 @@ func testAccSnapshotAccountGroupQuota(t *testing.T, orgID, aid string) *accountG
 		value := assignment.GetValue()
 		snapshot.original = &value
 	}
+	snapshot.unrelated, err = unrelatedAccountGroupQuotaValues(apiClient, resp, orgID, aid)
+	require.NoError(t, err, "failed to snapshot unrelated account-group quota assignments")
+	require.NotEmpty(t, snapshot.unrelated, "organization %s must have at least one unrelated account-group quota assignment", orgID)
 	return snapshot
 }
 
@@ -328,11 +314,7 @@ func (s *accountGroupQuotaSnapshot) checkUnrelated(apiClient *client.APIClient) 
 	if err != nil {
 		return err
 	}
-	quota, ok := findOrganizationQuota(resp, s.orgID)
-	if !ok {
-		return fmt.Errorf("organization quota %s disappeared while verifying unrelated assignments", s.orgID)
-	}
-	current, err := unrelatedAccountGroupQuotaValues(quota, s.aid)
+	current, err := unrelatedAccountGroupQuotaValues(apiClient, resp, s.orgID, s.aid)
 	if err != nil {
 		return err
 	}
@@ -342,20 +324,38 @@ func (s *accountGroupQuotaSnapshot) checkUnrelated(apiClient *client.APIClient) 
 	return nil
 }
 
-func unrelatedAccountGroupQuotaValues(quota usage.Quota, aid string) (map[string]int64, error) {
+func unrelatedAccountGroupQuotaValues(apiClient *client.APIClient, quotas *usage.Quotas, orgID, aid string) (map[string]int64, error) {
+	// Quota records may omit organization metadata. Use account group membership
+	// to scope the comparison without relying on an organization-level quota.
+	groups, _, err := accountGroupsAPI(apiClient).GetAccountGroups().Execute()
+	if err != nil {
+		return nil, fmt.Errorf("failed to list account groups while checking unrelated quotas: %w", err)
+	}
+	if groups == nil {
+		return nil, fmt.Errorf("account group list was empty while checking unrelated quotas")
+	}
+	siblings := make(map[string]struct{})
+	for _, group := range groups.GetAccountGroups() {
+		if groupAid := group.GetAid(); group.GetOrgId() == orgID && groupAid != "" && groupAid != aid {
+			siblings[groupAid] = struct{}{}
+		}
+	}
+
 	assignments := make(map[string]int64)
-	for _, assignment := range quota.GetAccountGroupQuotas() {
-		otherAid := assignment.GetAid()
-		if otherAid == aid {
-			continue
+	for _, quota := range quotas.GetQuotas() {
+		for _, assignment := range quota.GetAccountGroupQuotas() {
+			otherAid := assignment.GetAid()
+			if _, sibling := siblings[otherAid]; !sibling {
+				continue
+			}
+			if !assignment.HasValue() {
+				return nil, fmt.Errorf("unrelated quota assignment for account group %s is missing a value", otherAid)
+			}
+			if _, exists := assignments[otherAid]; exists {
+				return nil, fmt.Errorf("duplicate unrelated quota assignment for account group %s", otherAid)
+			}
+			assignments[otherAid] = assignment.GetValue()
 		}
-		if otherAid == "" || !assignment.HasValue() {
-			return nil, fmt.Errorf("unrelated account-group quota assignment is missing an aid or a value")
-		}
-		if _, exists := assignments[otherAid]; exists {
-			return nil, fmt.Errorf("duplicate unrelated quota assignment for account group %s", otherAid)
-		}
-		assignments[otherAid] = assignment.GetValue()
 	}
 	return assignments, nil
 }
@@ -458,58 +458,6 @@ func accountGroupQuotaMatchesSnapshot(found bool, current *int64, original *int6
 		return false
 	}
 	return *current == *original
-}
-
-func testAccRequirePreprovisionedQuota(t *testing.T, snapshot *accountGroupQuotaSnapshot, aid string, needed int64) {
-	t.Helper()
-	if snapshot == nil || !snapshot.hasOrgQuota {
-		t.Fatalf("organization %s has no pre-provisioned organization quota in GET /quotas; account group quota tests require remaining capacity of at least %d", snapshotOrgID(snapshot), needed)
-	}
-	remaining := quotaRemainingForAccountGroup(snapshot.orgQuota, aid)
-	if remaining < needed {
-		t.Fatalf("organization %s has remaining account-group quota capacity %d for account group %s; need at least %d. Pre-provision organization quota before running this test", snapshot.orgID, remaining, aid, needed)
-	}
-}
-
-func snapshotOrgID(snapshot *accountGroupQuotaSnapshot) string {
-	if snapshot == nil {
-		return ""
-	}
-	return snapshot.orgID
-}
-
-func findOrganizationQuota(quotas *usage.Quotas, orgID string) (usage.Quota, bool) {
-	if quotas == nil {
-		return usage.Quota{}, false
-	}
-	for _, quota := range quotas.GetQuotas() {
-		quotaOrgID, ok := accountGroupQuotaOrganizationID(quota)
-		if !ok || quotaOrgID != orgID || !quota.HasOrganizationQuota() {
-			continue
-		}
-		return quota, true
-	}
-	return usage.Quota{}, false
-}
-
-func quotaRemainingForAccountGroup(quota usage.Quota, accountGroupID string) int64 {
-	orgQuota, ok := quota.GetOrganizationQuotaOk()
-	if !ok || orgQuota == nil {
-		return 0
-	}
-	remaining := orgQuota.GetValue()
-	for _, assignment := range quota.GetAccountGroupQuotas() {
-		if assignment.GetAid() == accountGroupID {
-			continue
-		}
-		if assignment.HasValue() {
-			remaining -= assignment.GetValue()
-		}
-	}
-	if remaining < 0 {
-		return 0
-	}
-	return remaining
 }
 
 func testAccCheckAccountGroupQuotaValue(orgID, aid string, expected int64) resource.TestCheckFunc {
