@@ -24,6 +24,16 @@ func dataSourceThousandeyesAccountGroup() *schema.Resource {
 				Computed:    true,
 				Description: "The unique ID for the account group.",
 			},
+			"org_id": {
+				Type:        schema.TypeString,
+				Computed:    true,
+				Description: "The ID for the organization associated with the account group.",
+			},
+			"organization_name": {
+				Type:        schema.TypeString,
+				Computed:    true,
+				Description: "The name of the organization associated with the account group.",
+			},
 		},
 		Description: "This data source allows you to configure a ThousandEyes account group. For more information, see [What is an Account Group](https://docs.thousandeyes.com/product-documentation/user-management/account-groups/what-is-an-account-group).",
 	}
@@ -42,29 +52,29 @@ func dataSourceThousandeyesAccountGroupRead(d *schema.ResourceData, meta interfa
 		return err
 	}
 
-	var found *administrative.AccountGroupInfo
-
 	for _, account := range resp.GetAccountGroups() {
-		if *account.AccountGroupName == searchName {
-			found = &account
-			break
+		if account.GetAccountGroupName() != searchName {
+			continue
 		}
+
+		aid := account.GetAid()
+		if aid == "" {
+			return fmt.Errorf("account group %q did not include an aid", searchName)
+		}
+		log.Printf("[INFO] ## Found AccountGroup ID: %s - name: %s", aid, searchName)
+
+		for attribute, value := range map[string]string{
+			"aid":               aid,
+			"org_id":            account.GetOrgId(),
+			"organization_name": account.GetOrganizationName(),
+		} {
+			if err := d.Set(attribute, value); err != nil {
+				return err
+			}
+		}
+		d.SetId(aid)
+		return nil
 	}
 
-	if found == nil {
-		return fmt.Errorf("unable to locate any account group with the name: %s", searchName)
-	}
-	log.Printf("[INFO] ## Found AccountGroup ID: %s - name: %s", *found.Aid, *found.AccountGroupName)
-
-	d.SetId(*found.Aid)
-	err = d.Set("name", found.AccountGroupName)
-	if err != nil {
-		return err
-	}
-	err = d.Set("aid", found.Aid)
-	if err != nil {
-		return err
-	}
-
-	return nil
+	return fmt.Errorf("unable to locate any account group with the name: %s", searchName)
 }
