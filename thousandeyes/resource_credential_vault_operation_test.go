@@ -2,6 +2,9 @@ package thousandeyes
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
@@ -9,6 +12,89 @@ import (
 	"github.com/thousandeyes/terraform-provider-thousandeyes/thousandeyes/schemas"
 	"github.com/thousandeyes/thousandeyes-sdk-go/v5/connectors"
 )
+
+func TestCredentialVaultOperationConfirmationOnlyUpdateAfterImport(t *testing.T) {
+	const operationID = "operation-id"
+	const mappingID = "mapping-id"
+	const response = `{"id":"operation-id","name":"Credential test","type":"credential-vault","secrets":[{"id":"mapping-id","name":"username","secretKey":"team/username"}]}`
+
+	var deletes atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/operations/credential-vault/"+operationID {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+		switch r.Method {
+		case http.MethodDelete:
+			deletes.Add(1)
+			if got := r.URL.Query().Get("confirmDisabledObjects"); got != "true" {
+				t.Errorf("delete confirmation = %q, want true", got)
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		case http.MethodGet:
+		default:
+			t.Errorf("unexpected %s request when only changing deletion confirmation", r.Method)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(response))
+	}))
+	defer server.Close()
+
+	ctx := context.Background()
+	resource := resourceCredentialVaultOperation()
+	apiClient := assignmentTestClient(server)
+	data := resource.Data(&terraform.InstanceState{ID: operationID})
+	imported, err := resource.Importer.StateContext(ctx, data, apiClient)
+	if err != nil {
+		t.Fatalf("import operation: %v", err)
+	}
+	prior, diagnostics := resource.RefreshWithoutUpgrade(ctx, imported[0].State(), apiClient)
+	if diagnostics.HasError() {
+		t.Fatalf("refresh imported operation: %v", diagnostics)
+	}
+
+	config := terraform.NewResourceConfigRaw(map[string]interface{}{
+		"name":                     "Credential test",
+		"secrets":                  []interface{}{credentialVaultTestSecret("username", "team/username")},
+		"confirm_disabled_objects": true,
+	})
+	diff, err := resource.Diff(ctx, prior, config, apiClient)
+	if err != nil {
+		t.Fatalf("plan confirmation update: %v", err)
+	}
+	if diff == nil || len(diff.Attributes) != 1 || diff.Attributes["confirm_disabled_objects"] == nil {
+		t.Fatalf("expected a confirmation-only diff, got %#v", diff)
+	}
+	updated, diagnostics := resource.Apply(ctx, prior, diff, apiClient)
+	if diagnostics.HasError() {
+		t.Fatalf("apply confirmation update: %v", diagnostics)
+	}
+	if got := updated.Attributes["confirm_disabled_objects"]; got != "true" {
+		t.Errorf("confirmation in state = %q, want true", got)
+	}
+	if got := updated.Attributes["secrets.0.id"]; got != mappingID {
+		t.Errorf("mapping ID = %q, want %q", got, mappingID)
+	}
+
+	refreshed, diagnostics := resource.RefreshWithoutUpgrade(ctx, updated, apiClient)
+	if diagnostics.HasError() {
+		t.Fatalf("refresh updated operation: %v", diagnostics)
+	}
+	diff, err = resource.Diff(ctx, refreshed, config, apiClient)
+	if err != nil {
+		t.Fatalf("plan after refresh: %v", err)
+	}
+	if diff != nil && len(diff.Attributes) != 0 {
+		t.Errorf("expected an empty plan after refresh, got %#v", diff.Attributes)
+	}
+	deleted, diagnostics := resource.Apply(ctx, refreshed, &terraform.InstanceDiff{Destroy: true}, apiClient)
+	if diagnostics.HasError() {
+		t.Fatalf("apply operation deletion: %v", diagnostics)
+	}
+	if deleted != nil || deletes.Load() != 1 {
+		t.Errorf("expected one deletion and cleared state, got %d DELETE requests and state %#v", deletes.Load(), deleted)
+	}
+}
 
 type credentialVaultMappingPlanCase struct {
 	name     string

@@ -62,6 +62,10 @@ func resourceCredentialVaultOperationRead(d *schema.ResourceData, m interface{})
 }
 
 func resourceCredentialVaultOperationUpdate(d *schema.ResourceData, m interface{}) error {
+	if !d.HasChanges("name", "secrets") {
+		return nil
+	}
+
 	apiClient := m.(*client.APIClient)
 	api := (*connectors.CredentialVaultOperationsAPIService)(&apiClient.Common)
 	log.Printf("[INFO] Updating ThousandEyes Credential Vault Operation %s", d.Id())
