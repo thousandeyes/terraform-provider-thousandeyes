@@ -92,7 +92,7 @@ When `account_group_id` (or `TE_AID`) is configured, the lookup is scoped to tha
 ### Supported additional resources
 - [X] alert rules
 - [X] alert suppression window lookup
-- [X] alert suppression window test associations
+- [X] alert suppression window assignments
 - [X] connectors
 - [X] connector assignments
 - [X] tags

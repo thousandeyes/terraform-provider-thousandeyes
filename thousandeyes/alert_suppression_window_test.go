@@ -3,45 +3,13 @@ package thousandeyes
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/thousandeyes/thousandeyes-sdk-go/v5/alerts"
 )
-
-func TestAddAndRemoveAlertSuppressionWindowTestID(t *testing.T) {
-	existing := []string{"other-test", "managed-test"}
-
-	added := addAlertSuppressionWindowTestID(existing, "new-test")
-	if got, want := len(added), 3; got != want {
-		t.Fatalf("expected %d test IDs after add, got %d", want, got)
-	}
-	if added[2] != "new-test" {
-		t.Fatalf("expected new test to be appended, got %#v", added)
-	}
-	if existing[0] != "other-test" || len(existing) != 2 {
-		t.Fatal("add must not mutate the original slice")
-	}
-
-	alreadyPresent := addAlertSuppressionWindowTestID(existing, "managed-test")
-	if got, want := len(alreadyPresent), 2; got != want {
-		t.Fatalf("expected duplicate add to be a no-op, got %#v", alreadyPresent)
-	}
-
-	removed := removeAlertSuppressionWindowTestID(existing, "managed-test")
-	if got, want := []string{"other-test"}, removed; !stringSlicesEqual(got, want) {
-		t.Fatalf("expected remaining tests %v, got %v", want, got)
-	}
-
-	empty := removeAlertSuppressionWindowTestID([]string{"managed-test"}, "managed-test")
-	if empty == nil {
-		t.Fatal("expected a non-nil empty slice so testIds serializes as []")
-	}
-	if len(empty) != 0 {
-		t.Fatalf("expected no remaining tests, got %#v", empty)
-	}
-}
 
 func TestAlertSuppressionWindowRequestFromDetailPreservesScheduleAndSettings(t *testing.T) {
 	name := "Monthly maintenance"
@@ -94,7 +62,7 @@ func TestAlertSuppressionWindowRequestFromDetailPreservesScheduleAndSettings(t *
 	if endRepeat.GetType() != endType {
 		t.Fatalf("expected endRepeat type %q, got %q", endType, endRepeat.GetType())
 	}
-	if got, want := request.GetTestIds(), []string{"other-test", "new-test"}; !stringSlicesEqual(got, want) {
+	if got, want := request.GetTestIds(), []string{"other-test", "new-test"}; !slices.Equal(got, want) {
 		t.Fatalf("expected test IDs %v, got %v", want, got)
 	}
 
@@ -102,7 +70,7 @@ func TestAlertSuppressionWindowRequestFromDetailPreservesScheduleAndSettings(t *
 	if err != nil {
 		t.Fatalf("expected expanded tests, got %v", err)
 	}
-	if got, want := ids, []string{"other-test", "managed-test", "other-test"}; !stringSlicesEqual(got, want) {
+	if got, want := ids, []string{"other-test", "managed-test", "other-test"}; !slices.Equal(got, want) {
 		t.Fatalf("expected test IDs to preserve duplicates, got %v want %v", got, want)
 	}
 
@@ -147,19 +115,5 @@ func TestIsAlertSuppressionWindowNotFoundUsesHTTPStatus(t *testing.T) {
 
 	if isAlertSuppressionWindowNotFound(fmt.Errorf("account group not found")) {
 		t.Fatal("expected a message without HTTP status not to be treated as a missing window")
-	}
-}
-
-func TestParseAlertSuppressionWindowTestAssociationID(t *testing.T) {
-	windowID, testID, err := parseAlertSuppressionWindowTestAssociationID("2411:71687")
-	if err != nil {
-		t.Fatalf("expected ID to parse, got %v", err)
-	}
-	if windowID != "2411" || testID != "71687" {
-		t.Fatalf("unexpected parsed ID (%q, %q)", windowID, testID)
-	}
-
-	if _, _, err := parseAlertSuppressionWindowTestAssociationID("missing-separator"); err == nil {
-		t.Fatal("expected invalid ID to fail")
 	}
 }
