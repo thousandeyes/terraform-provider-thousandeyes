@@ -15,7 +15,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/resource"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/client"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/client"
 )
 
 func TestAccThousandEyesConnectorAssignment(t *testing.T) {
@@ -55,7 +55,7 @@ func TestAccThousandEyesConnectorAssignment(t *testing.T) {
 		PreCheck:          func() { testAccPreCheck(t) },
 		ProviderFactories: providerFactories,
 		CheckDestroy: func(_ *terraform.State) error {
-			assignments, err := getConnectorOperations(testClient, connectorID)
+			assignments, _, err := getConnectorOperationsForType(testClient, "generic", connectorID)
 			if err != nil {
 				return err
 			}
@@ -149,7 +149,7 @@ func TestAccThousandEyesConnectorAssignment_threeWebhookOperations(t *testing.T)
 		PreCheck:          func() { testAccPreCheck(t) },
 		ProviderFactories: providerFactories,
 		CheckDestroy: func(_ *terraform.State) error {
-			assignments, err := getConnectorOperations(testClient, connectorID)
+			assignments, _, err := getConnectorOperationsForType(testClient, "generic", connectorID)
 			if err != nil {
 				return err
 			}

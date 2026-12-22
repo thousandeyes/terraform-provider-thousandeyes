@@ -7,8 +7,8 @@ import (
 	"github.com/thousandeyes/terraform-provider-thousandeyes/thousandeyes/schemas"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/client"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/tests"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/client"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/tests"
 )
 
 func resourceFTPServer() *schema.Resource {
@@ -53,9 +53,9 @@ func resourceFTPServerUpdate(d *schema.ResourceData, m interface{}) error {
 	api := (*tests.FTPServerTestsAPIService)(&apiClient.Common)
 
 	log.Printf("[INFO] Updating ThousandEyes Test %s", d.Id())
-	update := buildFTPServerStruct(d)
+	update := ResourceBuildStruct(d, &tests.UpdateFtpServerTestRequest{})
 
-	req := api.UpdateFtpServerTest(d.Id()).FtpServerTestRequest(*update).Expand(knownExpandTestOptions())
+	req := api.UpdateFtpServerTest(d.Id()).UpdateFtpServerTestRequest(*update).Expand(knownExpandTestOptions())
 	req = SetAidFromContext(apiClient.GetConfig().Context, req)
 
 	_, _, err := req.Execute()

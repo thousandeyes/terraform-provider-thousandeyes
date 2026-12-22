@@ -5,7 +5,7 @@ import (
 	"log"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/dashboards"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/dashboards"
 )
 
 // Widget type constants

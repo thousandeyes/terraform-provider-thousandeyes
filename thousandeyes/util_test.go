@@ -8,8 +8,10 @@ import (
 	"reflect"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hashicorp/go-cty/cty"
 	"github.com/thousandeyes/terraform-provider-thousandeyes/thousandeyes/schemas"
@@ -18,10 +20,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
 	"github.com/stretchr/testify/require"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/administrative"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/alerts"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/tags"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/tests"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/administrative"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/alerts"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/tags"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/tests"
 )
 
 func getReferenceData(schemaData map[string]*schema.Schema, attrs map[string]string) *schema.ResourceData {
@@ -296,6 +298,18 @@ func TestTestResourceBuildersApplyAgentInterfacesToAgents(t *testing.T) {
 				payload, err := json.Marshal(req)
 				if err != nil {
 					t.Fatalf("failed to marshal FTP server request: %v", err)
+				}
+				return buildResult{req.Agents, payload}
+			},
+		},
+		{
+			name:     "FTP server update",
+			resource: resourceFTPServer(),
+			build: func(d *schema.ResourceData) buildResult {
+				req := ResourceBuildStruct(d, &tests.UpdateFtpServerTestRequest{})
+				payload, err := json.Marshal(req)
+				if err != nil {
+					t.Fatalf("failed to marshal FTP server update request: %v", err)
 				}
 				return buildResult{req.Agents, payload}
 			},
@@ -1932,8 +1946,17 @@ func testAccAlertRulesOmitted(
 	getResource func(string) (interface{}, error),
 ) {
 	t.Helper()
-	createConfig := testAccConfigWithoutAlertRules(t, "acceptance_resources/"+configDir+"/basic.tf")
-	updateConfig := testAccConfigWithoutAlertRules(t, "acceptance_resources/"+configDir+"/update.tf")
+	runID := strconv.FormatInt(time.Now().UnixNano(), 36)
+	createConfig := testAccConfigWithoutAlertRules(
+		t,
+		"acceptance_resources/"+configDir+"/basic.tf",
+		fmt.Sprintf("UAT %s %s", configDir, runID),
+	)
+	updateConfig := testAccConfigWithoutAlertRules(
+		t,
+		"acceptance_resources/"+configDir+"/update.tf",
+		fmt.Sprintf("UAT %s %s Updated", configDir, runID),
+	)
 	checkDestroy := func(s *terraform.State) error {
 		return testAccCheckResourceDestroy([]ResourceType{{
 			ResourceName: resourceType,
@@ -1988,7 +2011,7 @@ func testAccAlertRulesOmitted(
 	})
 }
 
-func testAccConfigWithoutAlertRules(t *testing.T, path string) string {
+func testAccConfigWithoutAlertRules(t *testing.T, path, testName string) string {
 	t.Helper()
 	content, err := os.ReadFile(path)
 	if err != nil {
@@ -1998,7 +2021,17 @@ func testAccConfigWithoutAlertRules(t *testing.T, path string) string {
 	if len(updated) == len(content) {
 		t.Fatalf("acceptance config %s did not contain an alert_rules assignment", path)
 	}
-	return string(updated)
+	return testAccConfigWithTestName(t, string(updated), path, testName)
+}
+
+var testNameConfigLine = regexp.MustCompile(`(?m)^(\s*test_name\s*=\s*)"[^"]+"`)
+
+func testAccConfigWithTestName(t *testing.T, config, path, testName string) string {
+	t.Helper()
+	if !testNameConfigLine.MatchString(config) {
+		t.Fatalf("acceptance config %s did not contain a test_name assignment", path)
+	}
+	return testNameConfigLine.ReplaceAllString(config, `${1}"`+testName+`"`)
 }
 
 func testAccAlertRuleIDs(resourceName string, getResource func(string) (interface{}, error), s *terraform.State) ([]string, error) {

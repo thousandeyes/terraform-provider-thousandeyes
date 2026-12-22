@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/alerts"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/alerts"
 )
 
 func TestAddAndRemoveAlertSuppressionWindowTestID(t *testing.T) {

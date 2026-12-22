@@ -6,14 +6,7 @@ description: |-
 
 # thousandeyes_connector_assignment (Resource)
 
-Manages all webhook operation assignments for a connector.
-
-This resource is authoritative for the connector and uses PUT replace-all semantics:
-- To add an operation, Terraform sends the full list including the new operation ID.
-- To remove an operation, Terraform sends the full list without that ID.
-- To remove all operation assignments, Terraform sends an empty list (`[]`).
-
-Any operation assignments made outside Terraform for the same connector will be removed on the next apply if they are not present in `operation_ids`.
+Manages all operation assignments for a generic, Panorama, or Conjur connector. This resource is authoritative for the connector and uses PUT replace-all semantics. To add or remove an operation, provide the complete desired list in `operation_ids`; an empty list removes all assignments. Do not manage the same relationship with this resource and `thousandeyes_operation_connector_assignment`.
 
 ## Example Usage
 
@@ -32,15 +25,42 @@ resource "thousandeyes_connector_assignment" "example" {
 
 ### Required
 
-- `connector_id` (String) The ID of the connector whose webhook operation assignments are managed by this resource.
-- `operation_ids` (Set of String) The webhook operation IDs assigned to the connector. This list is authoritative and replaces all existing assignments on apply.
+- `connector_id` (String) The ID of the connector whose operation assignments are managed by this resource.
+- `operation_ids` (Set of String) The operation IDs assigned to the connector. This list is authoritative and replaces all existing assignments on apply.
+
+### Optional
+
+- `confirm_disabled_objects` (Boolean) Whether to confirm disabling affected objects when changing Conjur connector assignments.
+- `connector_type` (String) The connector type. Supported values are generic, panorama, and conjur.
 
 ### Read-Only
 
-- `id` (String) The ID of this resource. Matches `connector_id`.
+- `id` (String) The ID of this resource. Matches `connector_id` for generic connectors and `<connector_type>/<connector_id>` for Panorama and Conjur connectors.
+
+## Panorama and Conjur Assignments
+
+Set `connector_type` to `panorama` or `conjur` to manage assignments for those connector types:
+```terraform
+resource "thousandeyes_connector_assignment" "panorama" {
+  connector_type = "panorama"
+  connector_id   = thousandeyes_panorama_connector.example.id
+  operation_ids  = ["<existing_compatible_agent_operation_id>"]
+}
+```
+```terraform
+resource "thousandeyes_connector_assignment" "conjur" {
+  connector_type = "conjur"
+  connector_id   = thousandeyes_conjur_connector.example.id
+  operation_ids  = [thousandeyes_credential_vault_operation.example.id]
+
+  confirm_disabled_objects = true
+}
+```
+
+Do not manage the same relationship with this resource and `thousandeyes_operation_connector_assignment`.
 
 ## Import
-In Terraform v1.5.0 and later, use an [`import` block](https://developer.hashicorp.com/terraform/language/import) providing the connector ID.
+Generic assignments use the connector ID. Panorama and Conjur assignments use `<connector-type>/<connector-id>`.
 ```terraform
 import {
   to = thousandeyes_connector_assignment.example

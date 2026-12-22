@@ -2,7 +2,7 @@
 page_title: "thousandeyes_tag Data Source - terraform-provider-thousandeyes"
 subcategory: ""
 description: |-
-Looks up an existing tag in the configured account group by tag ID or by the exact object_type, key, and value tuple. No match returns an error; if multiple tags match, the first API result is returned.
+  Looks up an existing tag in the configured account group by tag ID or by the exact object_type, key, and value tuple. No match returns an error; if multiple tags match, the first API result is returned.
 ---
 
 # thousandeyes_tag (Data Source)

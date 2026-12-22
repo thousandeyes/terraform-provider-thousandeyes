@@ -8,8 +8,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/alerts"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/client"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/alerts"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/client"
 )
 
 const alertSuppressionWindowTestAssociationIDSeparator = ":"
