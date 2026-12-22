@@ -24,7 +24,12 @@ const (
 )
 
 func TestAccThousandEyesAccountGroupQuota(t *testing.T) {
-	groupName, baseValue := testAccQuotaPreCheck(t)
+	const (
+		groupName = "API Team TF Providers"
+		baseValue = 1500
+	)
+	testAccQuotaPreCheck(t)
+	t.Setenv("TF_VAR_quota_account_group_name", groupName)
 	testAccRunQuotaCase(t, testAccQuotaLifecycle(t, groupName, baseValue))
 }
 
@@ -113,22 +118,15 @@ func testAccQuotaLifecycle(t *testing.T, groupName string, baseValue int64) reso
 	}
 }
 
-func testAccQuotaPreCheck(t *testing.T) (string, int64) {
+func testAccQuotaPreCheck(t *testing.T) {
 	t.Helper()
 	if os.Getenv("TF_ACC") == "" {
 		t.Skip("Acceptance tests skipped unless env 'TF_ACC' set")
 	}
 	require.NotEmpty(t, strings.TrimSpace(os.Getenv("TE_TOKEN")), "TE_TOKEN is required for quota acceptance")
 	require.NotEmpty(t, strings.TrimSpace(os.Getenv("TE_API_ENDPOINT")), "TE_API_ENDPOINT is required for quota acceptance")
-	groupName := os.Getenv("TE_ACCOUNT_GROUP_NAME")
-	require.NotEmpty(t, strings.TrimSpace(groupName), "TE_ACCOUNT_GROUP_NAME is required for quota acceptance")
-	baseValue, err := strconv.ParseInt(os.Getenv("TE_QUOTA_BASE_VALUE"), 10, strconv.IntSize)
-	require.NoError(t, err, "TE_QUOTA_BASE_VALUE must be an integer")
-	require.GreaterOrEqual(t, baseValue, int64(0), "TE_QUOTA_BASE_VALUE cannot be negative")
 	t.Setenv("TE_AID", "")
-	t.Setenv("TF_VAR_quota_account_group_name", groupName)
 	testAccPreCheck(t)
-	return groupName, baseValue
 }
 
 func testAccRunQuotaCase(t *testing.T, testCase resource.TestCase) {
