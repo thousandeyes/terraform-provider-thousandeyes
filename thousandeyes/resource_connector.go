@@ -282,9 +282,16 @@ func validateConnectorAuthentication(_ context.Context, d *schema.ResourceDiff, 
 	}
 	if isStreamingConnector(connectorType) {
 		known := func(key string) bool { return telemetryPlanValueKnown(d, key) }
-		if connectorType == connectorTypeOpenTelemetry && !known("authentication") {
-			if err := validateKnownOpenTelemetryAuthentication(d); err != nil {
-				return err
+		if connectorType == connectorTypeOpenTelemetry {
+			if !known("headers") {
+				if err := validateKnownOpenTelemetryHeaderValues(d); err != nil {
+					return err
+				}
+			}
+			if !known("authentication") {
+				if err := validateKnownOpenTelemetryAuthentication(d); err != nil {
+					return err
+				}
 			}
 		}
 		return validateStreamingConnector(d, known, d.Id() == "")

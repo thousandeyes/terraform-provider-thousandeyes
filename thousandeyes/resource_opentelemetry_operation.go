@@ -1,16 +1,21 @@
 package thousandeyes
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
+	previewClient "github.com/thousandeyes/thousandeyes-sdk-go/v4/client"
 	"github.com/thousandeyes/thousandeyes-sdk-go/v4/connectors"
 	"github.com/thousandeyes/thousandeyes-sdk-go/v5/client"
 )
@@ -127,18 +132,18 @@ func resourceOpenTelemetryOperationCreate(d *schema.ResourceData, m interface{})
 	if err != nil {
 		return err
 	}
-	apiClient := connectorSDKClient(telemetryCreateClient(m.(*client.APIClient)))
+	apiClient := openTelemetryOperationSDKClient(telemetryCreateClient(m.(*client.APIClient)))
 	api := (*connectors.OpenTelemetryOperationsAPIService)(&apiClient.Common)
 	req := api.CreateOpenTelemetryOperation().OpenTelemetryOperation(operation)
-	result, _, err := SetAidFromContext(apiClient.GetConfig().Context, req).Execute()
+	result, response, err := SetAidFromContext(apiClient.GetConfig().Context, req).Execute()
 	if err != nil {
-		return err
+		return openTelemetryOperationRequestError("create", apiClient.GetConfig().AuthToken, response, err)
 	}
 	return setOpenTelemetryOperation(d, result)
 }
 
 func resourceOpenTelemetryOperationRead(d *schema.ResourceData, m interface{}) error {
-	apiClient := connectorSDKClient(m.(*client.APIClient))
+	apiClient := openTelemetryOperationSDKClient(m.(*client.APIClient))
 	api := (*connectors.OpenTelemetryOperationsAPIService)(&apiClient.Common)
 	req := api.GetOpenTelemetryOperation(d.Id())
 	result, response, err := SetAidFromContext(apiClient.GetConfig().Context, req).Execute()
@@ -147,7 +152,7 @@ func resourceOpenTelemetryOperationRead(d *schema.ResourceData, m interface{}) e
 		return nil
 	}
 	if err != nil {
-		return err
+		return openTelemetryOperationRequestError("read", apiClient.GetConfig().AuthToken, response, err)
 	}
 	return setOpenTelemetryOperation(d, result)
 }
@@ -157,26 +162,185 @@ func resourceOpenTelemetryOperationUpdate(d *schema.ResourceData, m interface{})
 	if err != nil {
 		return err
 	}
-	apiClient := connectorSDKClient(m.(*client.APIClient))
+	apiClient := openTelemetryOperationSDKClient(m.(*client.APIClient))
 	api := (*connectors.OpenTelemetryOperationsAPIService)(&apiClient.Common)
 	req := api.UpdateOpenTelemetryOperation(d.Id()).OpenTelemetryOperation(operation)
-	result, _, err := SetAidFromContext(apiClient.GetConfig().Context, req).Execute()
+	result, response, err := SetAidFromContext(apiClient.GetConfig().Context, req).Execute()
 	if err != nil {
-		return err
+		return openTelemetryOperationRequestError("update", apiClient.GetConfig().AuthToken, response, err)
 	}
 	return setOpenTelemetryOperation(d, result)
 }
 
 func resourceOpenTelemetryOperationDelete(d *schema.ResourceData, m interface{}) error {
-	apiClient := connectorSDKClient(m.(*client.APIClient))
+	apiClient := openTelemetryOperationSDKClient(m.(*client.APIClient))
 	api := (*connectors.OpenTelemetryOperationsAPIService)(&apiClient.Common)
 	req := api.DeleteOpenTelemetryOperation(d.Id())
 	response, err := SetAidFromContext(apiClient.GetConfig().Context, req).Execute()
 	if err != nil && (response == nil || response.StatusCode != http.StatusNotFound) {
-		return err
+		return openTelemetryOperationRequestError("delete", apiClient.GetConfig().AuthToken, response, err)
 	}
 	d.SetId("")
 	return nil
+}
+
+func openTelemetryOperationRequestError(action, token string, response *http.Response, err error) error {
+	if response == nil || response.StatusCode < http.StatusMultipleChoices {
+		if message := redactOpenTelemetryToken(err.Error(), token); message != err.Error() {
+			return errors.New(message)
+		}
+		return err
+	}
+
+	message := fmt.Sprintf("could not %s OpenTelemetry operation (HTTP %d %s)", action, response.StatusCode, http.StatusText(response.StatusCode))
+	if response.StatusCode != http.StatusBadRequest || response.Body == nil {
+		return errors.New(message)
+	}
+
+	// The generated SDK restores the response body after decoding. Staging
+	// may return either strings or structured validation items in errors.
+	defer func() { _ = response.Body.Close() }()
+	var problem struct {
+		Errors  []json.RawMessage `json:"errors"`
+		Detail  string            `json:"detail"`
+		Message string            `json:"message"`
+	}
+	if err := json.NewDecoder(io.LimitReader(response.Body, 64*1024)).Decode(&problem); err != nil {
+		return errors.New(message)
+	}
+
+	var details []string
+	for _, item := range problem.Errors {
+		var detail string
+		if err := json.Unmarshal(item, &detail); err != nil {
+			var fieldError connectors.ValidationErrorItem
+			if err := json.Unmarshal(item, &fieldError); err != nil {
+				continue
+			}
+			detail = strings.TrimSpace(strings.Join([]string{fieldError.GetField(), fieldError.GetMessage()}, " "))
+		}
+		if detail = strings.TrimSpace(detail); detail != "" {
+			details = append(details, detail)
+		}
+	}
+	if len(details) == 0 {
+		if detail := strings.TrimSpace(problem.Detail); detail != "" {
+			details = append(details, detail)
+		} else if detail := strings.TrimSpace(problem.Message); detail != "" {
+			details = append(details, detail)
+		}
+	}
+	if len(details) > 0 {
+		message += ": " + strings.Join(details, "\n")
+	}
+	return errors.New(redactOpenTelemetryToken(message, token))
+}
+
+func redactOpenTelemetryToken(message, token string) string {
+	if token == "" {
+		return message
+	}
+	for _, value := range []string{url.QueryEscape(token), url.PathEscape(token), token} {
+		message = strings.ReplaceAll(message, value, "[REDACTED]")
+	}
+	return message
+}
+
+// The operation API and the alpha SDK use different names for filter fields.
+// Translate at the SDK boundary so the generated client still handles operation
+// requests and responses for all supported signal and data model versions.
+func openTelemetryOperationSDKClient(apiClient *client.APIClient) *previewClient.APIClient {
+	sdkClient := connectorSDKClient(connectorClientWithoutDebug(apiClient))
+	httpClient := sdkClient.GetConfig().HTTPClient
+	httpClient.Transport = openTelemetryOperationTransport{base: httpClient.Transport}
+	return sdkClient
+}
+
+type openTelemetryOperationTransport struct {
+	base http.RoundTripper
+}
+
+func (t openTelemetryOperationTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if (req.Method == http.MethodPost || req.Method == http.MethodPut) && req.Body != nil {
+		body, err := readOpenTelemetryOperationBody(req.Body, false)
+		if err != nil {
+			return nil, err
+		}
+		req = req.Clone(req.Context())
+		req.ContentLength = int64(len(body))
+		req.Header.Del("Content-Length")
+		req.GetBody = func() (io.ReadCloser, error) {
+			return io.NopCloser(bytes.NewReader(body)), nil
+		}
+		req.Body = io.NopCloser(bytes.NewReader(body))
+	}
+
+	resp, err := t.base.RoundTrip(req)
+	if err != nil || resp == nil || resp.Body == nil || req.Method == http.MethodDelete ||
+		resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return resp, err
+	}
+
+	body, err := readOpenTelemetryOperationBody(resp.Body, true)
+	if err != nil {
+		return nil, err
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	resp.ContentLength = int64(len(body))
+	resp.Header.Del("Content-Length")
+	return resp, nil
+}
+
+func readOpenTelemetryOperationBody(body io.ReadCloser, toSDK bool) ([]byte, error) {
+	payload, err := io.ReadAll(body)
+	closeErr := body.Close()
+	if err != nil {
+		return nil, err
+	}
+	if closeErr != nil {
+		return nil, closeErr
+	}
+	var operation map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &operation); err != nil {
+		return payload, nil
+	}
+
+	var processors map[string]json.RawMessage
+	if err := json.Unmarshal(operation["processors"], &processors); err != nil {
+		return payload, nil
+	}
+	var filter map[string]json.RawMessage
+	if err := json.Unmarshal(processors["filter"], &filter); err != nil {
+		return payload, nil
+	}
+	changed := false
+	for _, field := range [...]struct{ api, sdk string }{
+		{"attributes", "attributesFilter"},
+		{"metrics", "metricsFilter"},
+		{"testTypes", "testTypesFilter"},
+	} {
+		from, to := field.sdk, field.api
+		if toSDK {
+			from, to = to, from
+		}
+		if value, ok := filter[from]; ok {
+			filter[to] = value
+			delete(filter, from)
+			changed = true
+		}
+	}
+	if !changed {
+		return payload, nil
+	}
+	processors["filter"], err = json.Marshal(filter)
+	if err != nil {
+		return nil, err
+	}
+	operation["processors"], err = json.Marshal(processors)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(operation)
 }
 
 // The SDK wraps the four signal/version models in discriminated unions. These
@@ -379,8 +543,15 @@ func validateOpenTelemetryOperation(settings openTelemetryOperationSettings, sel
 		{"endpoint_experience_tests", selectors.EndpointExperienceTests},
 		{"endpoint_agents", selectors.EndpointAgents},
 	} {
-		if group.selector != nil && known(group.field) && len(group.selector.TestIDs)+len(group.selector.TagIDs) == 0 {
+		if group.selector == nil || !known(group.field) {
+			continue
+		}
+		if len(group.selector.TestIDs)+len(group.selector.TagIDs) == 0 {
 			return fmt.Errorf("%s must contain at least one ID, or be omitted", group.field)
+		}
+		blankID := func(id string) bool { return strings.TrimSpace(id) == "" }
+		if slices.ContainsFunc(group.selector.TestIDs, blankID) || slices.ContainsFunc(group.selector.TagIDs, blankID) {
+			return fmt.Errorf("%s must not contain empty test or tag IDs", group.field)
 		}
 	}
 	if selectors.NetworkAppSyntheticsTests != nil && signalKnown && settings.Signal == "log" {
@@ -406,6 +577,10 @@ func validateOpenTelemetryOperation(settings openTelemetryOperationSettings, sel
 	}
 	if selectors.EndpointAgents != nil && !slices.Contains(sources, "local-network") {
 		return fmt.Errorf("endpoint_agents requires the local-network source")
+	}
+	if hasTestResults && known("network_app_synthetics_tests") && known("endpoint_experience_tests") &&
+		selectors.NetworkAppSyntheticsTests == nil && selectors.EndpointExperienceTests == nil {
+		return fmt.Errorf("the test-result source requires a test ID or tag ID selector in network_app_synthetics_tests or endpoint_experience_tests")
 	}
 	return nil
 }

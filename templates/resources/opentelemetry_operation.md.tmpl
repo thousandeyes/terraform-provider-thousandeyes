@@ -21,9 +21,9 @@ description: |-
 | `log` | `v2` | `activity-log` |
 | `trace` | `v2` | `har`, `netpath` |
 
-Select tests by ID or by any matching tag. An empty test selection matches no tests. The `web-rtc`, `connected-device`, and `activity-log` sources use the entire account group. Test and agent selectors do not narrow these sources. Exporting `activity-log` requires the **View activity log for all users in account group** permission (`AUDIT_USER_EVENTS_READ_ALL_USERS_IN_ACCOUNT`).
+For `test-result`, configure at least one test ID or tag ID in `network_app_synthetics_tests` or `endpoint_experience_tests`. The `web-rtc`, `connected-device`, and `activity-log` sources use the entire account group. Test and agent selectors do not narrow these sources. Exporting `activity-log` requires the **View activity log for all users in account group** permission (`AUDIT_USER_EVENTS_READ_ALL_USERS_IN_ACCOUNT`).
 
-Filter names are case-sensitive. Changing the signal or data model version replaces the operation. Removing a selector or filter from the configuration clears it on update.
+Filter names are case-sensitive. Changing the signal or data model version replaces the operation. Removing a selector or filter from the configuration clears it on update. Keep at least one test ID or tag ID selector while using `test-result`.
 
 ## Mapping settings from `/v7/streams`
 

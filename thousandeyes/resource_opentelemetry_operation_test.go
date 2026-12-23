@@ -1,10 +1,13 @@
 package thousandeyes
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"testing"
@@ -38,16 +41,18 @@ func TestOpenTelemetryOperationNameLength(t *testing.T) {
 
 func TestOpenTelemetryOperationCRUD(t *testing.T) {
 	for _, tc := range []struct {
-		signal    string
-		version   string
-		sources   []string
-		selectors string
-		config    map[string]interface{}
-		filter    string
+		signal           string
+		version          string
+		sources          []string
+		selectors        string
+		updatedSelectors string
+		config           map[string]interface{}
+		filter           string
 	}{
 		{
 			signal: "metric", version: "v1", sources: []string{"test-result"},
-			selectors: `,"selectors":{"networkAppSyntheticsTests":{"testIds":["123"]},"endpointExperienceTests":{"testIds":["456"]}}`,
+			selectors:        `,"selectors":{"networkAppSyntheticsTests":{"testIds":["123"]},"endpointExperienceTests":{"testIds":["456"]}}`,
+			updatedSelectors: `,"selectors":{"networkAppSyntheticsTests":{"testIds":["123"]}}`,
 			config: map[string]interface{}{
 				"network_app_synthetics_tests": []interface{}{map[string]interface{}{"test_ids": []interface{}{"123"}}},
 				"endpoint_experience_tests":    []interface{}{map[string]interface{}{"test_ids": []interface{}{"456"}}},
@@ -55,11 +60,12 @@ func TestOpenTelemetryOperationCRUD(t *testing.T) {
 				"excluded_metrics":             []interface{}{"api.metrics.completion"},
 				"excluded_attributes":          []interface{}{"agent.geo.country.iso_code"},
 			},
-			filter: `,"processors":{"filter":{"testTypesFilter":{"include":["http-server"]},"metricsFilter":{"exclude":["api.metrics.completion"]},"attributesFilter":{"exclude":["agent.geo.country.iso_code"]}}}`,
+			filter: `,"processors":{"filter":{"testTypes":{"include":["http-server"]},"metrics":{"exclude":["api.metrics.completion"]},"attributes":{"exclude":["agent.geo.country.iso_code"]}}}`,
 		},
 		{
 			signal: "metric", version: "v2", sources: []string{"connected-device", "local-network", "test-result", "web-rtc"},
-			selectors: `,"selectors":{"networkAppSyntheticsTests":{"testIds":["123"],"tagIds":["synthetic-tag"]},"endpointExperienceTests":{"tagIds":["endpoint-tag"]},"endpointAgents":{"tagIds":["agent-tag"]}}`,
+			selectors:        `,"selectors":{"networkAppSyntheticsTests":{"testIds":["123"],"tagIds":["synthetic-tag"]},"endpointExperienceTests":{"tagIds":["endpoint-tag"]},"endpointAgents":{"tagIds":["agent-tag"]}}`,
+			updatedSelectors: `,"selectors":{"networkAppSyntheticsTests":{"testIds":["123"],"tagIds":["synthetic-tag"]}}`,
 			config: map[string]interface{}{
 				"network_app_synthetics_tests": []interface{}{map[string]interface{}{"test_ids": []interface{}{"123"}, "tag_ids": []interface{}{"synthetic-tag"}}},
 				"endpoint_experience_tests":    []interface{}{map[string]interface{}{"tag_ids": []interface{}{"endpoint-tag"}}},
@@ -68,12 +74,12 @@ func TestOpenTelemetryOperationCRUD(t *testing.T) {
 				"excluded_metrics":             []interface{}{"api.completion"},
 				"excluded_attributes":          []interface{}{"client.address"},
 			},
-			filter: `,"processors":{"filter":{"testTypesFilter":{"include":["api"]},"metricsFilter":{"exclude":["api.completion"]},"attributesFilter":{"exclude":["client.address"]}}}`,
+			filter: `,"processors":{"filter":{"testTypes":{"include":["api"]},"metrics":{"exclude":["api.completion"]},"attributes":{"exclude":["client.address"]}}}`,
 		},
 		{
 			signal: "log", version: "v2", sources: []string{"activity-log"},
 			config: map[string]interface{}{"excluded_attributes": []interface{}{"thousandeyes.account.name"}},
-			filter: `,"processors":{"filter":{"attributesFilter":{"exclude":["thousandeyes.account.name"]}}}`,
+			filter: `,"processors":{"filter":{"attributes":{"exclude":["thousandeyes.account.name"]}}}`,
 		},
 		{
 			signal: "trace", version: "v2", sources: []string{"har", "netpath"},
@@ -83,7 +89,7 @@ func TestOpenTelemetryOperationCRUD(t *testing.T) {
 				"test_types":                   []interface{}{"page-load"},
 				"excluded_attributes":          []interface{}{"cloud.availability_zone"},
 			},
-			filter: `,"processors":{"filter":{"testTypesFilter":{"include":["page-load"]},"attributesFilter":{"exclude":["cloud.availability_zone"]}}}`,
+			filter: `,"processors":{"filter":{"testTypes":{"include":["page-load"]},"attributes":{"exclude":["cloud.availability_zone"]}}}`,
 		},
 	} {
 		t.Run(tc.signal+"_"+tc.version, func(t *testing.T) {
@@ -119,7 +125,7 @@ func TestOpenTelemetryOperationCRUD(t *testing.T) {
 				}
 				if req.Method == http.MethodPut {
 					name, enabled = "updated", true
-					selectors, filter = "", ""
+					selectors, filter = tc.updatedSelectors, ""
 				}
 
 				sources := append([]string(nil), tc.sources...)
@@ -153,7 +159,17 @@ func TestOpenTelemetryOperationCRUD(t *testing.T) {
 				sourceJSON, err = json.Marshal(sources)
 				require.NoError(t, err)
 				if req.Method == http.MethodGet && name == "updated" {
-					selectors, filter = `,"selectors":{}`, `,"processors":{"filter":null}`
+					if tc.updatedSelectors == "" {
+						selectors = `,"selectors":{}`
+					}
+					switch tc.signal {
+					case "metric":
+						filter = `,"processors":{"filter":{"metrics":{"exclude":[]},"attributes":{"exclude":[]},"testTypes":{"include":[]}}}`
+					case "trace":
+						filter = `,"processors":{"filter":{"attributes":{"exclude":[]},"testTypes":null}}`
+					default:
+						filter = `,"processors":{"filter":null}`
+					}
 				}
 				return jsonResponse(http.StatusOK, fmt.Sprintf(
 					`{%s,"id":%q,"type":"opentelemetry","lastModifiedDate":1720000000000,"status":"pending","_links":{"self":{"href":"/v7/operations/opentelemetry/%s"}},"input":{"sources":%s%s}%s}`,
@@ -177,6 +193,9 @@ func TestOpenTelemetryOperationCRUD(t *testing.T) {
 				"name": "updated", "enabled": true, "signal": tc.signal,
 				"data_model_version": tc.version, "sources": sourceConfig,
 			}
+			if tc.updatedSelectors != "" {
+				config["network_app_synthetics_tests"] = tc.config["network_app_synthetics_tests"]
+			}
 			data = schema.TestResourceDataRaw(t, resource.Schema, config)
 			data.SetId(id)
 			require.NoError(t, resource.Update(data, apiClient))
@@ -189,6 +208,32 @@ func TestOpenTelemetryOperationCRUD(t *testing.T) {
 			require.Equal(t, len(steps), requestCount)
 		})
 	}
+}
+
+func TestOpenTelemetryLogOperationUpdateExclusions(t *testing.T) {
+	resource := resourceOpenTelemetryOperation()
+	config := map[string]interface{}{
+		"name": "logs", "enabled": false, "signal": "log", "data_model_version": "v2",
+		"sources": []interface{}{"activity-log"}, "excluded_attributes": []interface{}{"thousandeyes.account.name"},
+	}
+	data := schema.TestResourceDataRaw(t, resource.Schema, config)
+	data.SetId("operation-id")
+
+	const processors = `{"filter":{"attributes":{"exclude":["thousandeyes.account.name"]}}}`
+	const operation = `{"id":"operation-id","name":"logs","enabled":false,"signal":"log","dataModelVersion":"v2","input":{"sources":["activity-log"]},"processors":` + processors + `}`
+	apiClient := newStreamingConnectorTestClient(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		require.Equal(t, http.MethodPut, req.Method)
+		require.Equal(t, "/v7/operations/opentelemetry/operation-id", req.URL.Path)
+		var body struct {
+			Processors json.RawMessage `json:"processors"`
+		}
+		require.NoError(t, json.NewDecoder(req.Body).Decode(&body))
+		require.JSONEq(t, processors, string(body.Processors))
+		return jsonResponse(http.StatusOK, operation), nil
+	}))
+
+	require.NoError(t, resource.Update(data, apiClient))
+	require.Equal(t, []interface{}{"thousandeyes.account.name"}, data.Get("excluded_attributes").(*schema.Set).List())
 }
 
 func TestOpenTelemetryOperationNotFound(t *testing.T) {
@@ -222,6 +267,8 @@ func TestOpenTelemetryOperationRejectsUnsupportedSettings(t *testing.T) {
 		{"no sources", map[string]interface{}{"sources": []interface{}{}}, "at least one OpenTelemetry source"},
 		{"invalid source", map[string]interface{}{"sources": []interface{}{"netpath"}}, "sources value"},
 		{"unknown enum", map[string]interface{}{"sources": []interface{}{"unknown"}}, "sources value"},
+		{"test-result without a selector", nil, "test-result source requires a test ID or tag ID selector"},
+		{"blank tag ID", map[string]interface{}{"network_app_synthetics_tests": []interface{}{map[string]interface{}{"tag_ids": []interface{}{" "}}}}, "must not contain empty test or tag IDs"},
 		{"invalid selector", map[string]interface{}{"endpoint_agents": []interface{}{map[string]interface{}{"tag_ids": []interface{}{"agent-tag"}}}}, "endpoint_agents requires"},
 		{"endpoint agents on metric v1", map[string]interface{}{"data_model_version": "v1", "endpoint_agents": []interface{}{map[string]interface{}{"tag_ids": []interface{}{"agent-tag"}}}}, "only supported for OpenTelemetry metric v2"},
 		{"endpoint experience on trace", map[string]interface{}{"signal": "trace", "sources": []interface{}{"netpath"}, "endpoint_experience_tests": []interface{}{map[string]interface{}{"tag_ids": []interface{}{"endpoint-tag"}}}}, "only supported for OpenTelemetry metric"},
@@ -267,7 +314,7 @@ func TestOpenTelemetryOperationPlanValidatesKnownFieldsIndependently(t *testing.
 		{"selector on logs", "log", "v2", "activity-log", "", "not supported for OpenTelemetry log"},
 		{"invalid source", "metric", "v2", "har", "", "sources value"},
 		{"invalid attribute", "metric", "v2", "test-result", "unrecognized.attribute", "excluded_attributes value"},
-		{"valid configuration", "metric", "v2", "test-result", "", ""},
+		{"test-result with a tag ID unknown until apply", "metric", "v2", "test-result", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			values := emptyTerraformConfig(shape.ImpliedType())
@@ -302,7 +349,7 @@ func TestOpenTelemetryOperationImportAndReplacement(t *testing.T) {
 		require.Equal(t, http.MethodGet, req.Method)
 		require.Equal(t, "/v7/operations/opentelemetry/"+id, req.URL.Path)
 		require.Equal(t, "test-aid", req.URL.Query().Get("aid"))
-		return jsonResponse(http.StatusOK, `{"id":"imported-operation","name":"operation","enabled":true,"signal":"metric","dataModelVersion":"v2","input":{"sources":["test-result"]}}`), nil
+		return jsonResponse(http.StatusOK, `{"id":"imported-operation","name":"operation","enabled":true,"signal":"metric","dataModelVersion":"v2","input":{"sources":["test-result"],"selectors":{"networkAppSyntheticsTests":{"testIds":["123"]}}}}`), nil
 	}))
 
 	imported, err := resource.Importer.StateContext(context.Background(), data, apiClient)
@@ -331,6 +378,9 @@ func TestOpenTelemetryOperationImportAndReplacement(t *testing.T) {
 			if tc.version != "" {
 				config["data_model_version"] = tc.version
 			}
+			if tc.source == "test-result" {
+				config["network_app_synthetics_tests"] = []interface{}{map[string]interface{}{"test_ids": []interface{}{"123"}}}
+			}
 			diff, err := resource.Diff(context.Background(), state, terraform.NewResourceConfigRaw(config), apiClient)
 			require.NoError(t, err)
 			require.Equal(t, tc.empty, diff.Empty())
@@ -358,7 +408,7 @@ func TestOpenTelemetryOperationRemoteErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			path := "/v7/operations/opentelemetry"
 			data := schema.TestResourceDataRaw(t, resource.Schema, map[string]interface{}{
-				"name": "operation", "signal": "metric", "enabled": true, "sources": []interface{}{"test-result"},
+				"name": "operation", "signal": "metric", "enabled": true, "sources": []interface{}{"web-rtc"},
 			})
 			if tc.method != http.MethodPost {
 				data.SetId("operation-id")
@@ -380,6 +430,61 @@ func TestOpenTelemetryOperationRemoteErrors(t *testing.T) {
 			require.ErrorContains(t, tc.action(data, apiClient), tc.want)
 			require.Equal(t, 1, count)
 			require.Equal(t, before, data.Id())
+		})
+	}
+}
+
+func TestOpenTelemetryOperationValidationErrorsKeepReasonAndRedactToken(t *testing.T) {
+	const token = "operation-fixture+private/token"
+	var output bytes.Buffer
+	logger := log.Default()
+	originalOutput := logger.Writer()
+	logger.SetOutput(&output)
+	t.Cleanup(func() { logger.SetOutput(originalOutput) })
+
+	resource := resourceOpenTelemetryOperation()
+	for _, tc := range []struct {
+		name, method, body, want string
+	}{
+		{"string errors on create", http.MethodPost,
+			`{"errors":["Invalid input: Unknown tag ID: deleted-tag","Echo: ` + token + `"],"token":"` + token + `"}`,
+			"Unknown tag ID: deleted-tag"},
+		{"structured errors on update", http.MethodPut,
+			`{"errors":[{"field":"name","message":"is already used by another operation; token=` + url.QueryEscape(token) + `"}]}`,
+			"name is already used by another operation"},
+		{"malformed error response", http.MethodPost, `{"errors":"` + token, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			output.Reset()
+			apiClient := newStreamingConnectorTestClient(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				require.Equal(t, tc.method, req.Method)
+				require.Equal(t, "Bearer "+token, req.Header.Get("Authorization"))
+				return jsonResponse(http.StatusBadRequest, tc.body), nil
+			}))
+			apiClient.GetConfig().AuthToken = token
+			apiClient.GetConfig().Debug = true
+			data := schema.TestResourceDataRaw(t, resource.Schema, map[string]interface{}{
+				"name": "streaming operation", "enabled": false,
+				"signal": "log", "sources": []interface{}{"activity-log"},
+			})
+			var action func(*schema.ResourceData, interface{}) error = resource.Create
+			if tc.method == http.MethodPut {
+				data.SetId("existing-operation")
+				action = resource.Update
+			}
+			id := data.Id()
+			err := action(data, apiClient)
+			require.ErrorContains(t, err, "HTTP 400 Bad Request")
+			if tc.want != "" {
+				require.ErrorContains(t, err, tc.want)
+				require.ErrorContains(t, err, "[REDACTED]")
+			}
+			require.NotContains(t, err.Error(), token)
+			require.NotContains(t, err.Error(), url.QueryEscape(token))
+			require.NotContains(t, output.String(), token)
+			require.NotContains(t, output.String(), url.QueryEscape(token))
+			require.Equal(t, id, data.Id())
+			require.True(t, apiClient.GetConfig().Debug)
 		})
 	}
 }

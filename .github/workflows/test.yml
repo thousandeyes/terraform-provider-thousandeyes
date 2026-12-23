@@ -43,10 +43,27 @@ jobs:
         with:
           terraform_version: '1.5.*'
           terraform_wrapper: false
-      - run: go test -v -cover -timeout=15m ./...
+      - name: Run acceptance tests
+        shell: bash
+        run: |
+          missing=0
+          for fixture in TE_ACC_STREAMING_TEST_TAG_ID TE_ACC_SPLUNK_HEC_TARGET TE_ACC_OTLP_HTTP_TARGET TE_ACC_OTLP_GRPC_TARGET; do
+            if [[ -z "${!fixture}" ]]; then
+              echo "::error::Missing staging fixture ${fixture}. Configure the matching GitHub Actions secret."
+              missing=1
+            fi
+          done
+          if [[ "$missing" -ne 0 ]]; then
+            exit 1
+          fi
+          go test -v -cover -timeout=15m ./...
         env:
           TE_TOKEN: ${{ secrets.TE_TOKEN }}
           TE_AID: ${{ secrets.TE_AID }}
+          TE_ACC_STREAMING_TEST_TAG_ID: ${{ secrets.TE_ACC_STREAMING_TEST_TAG_ID }}
+          TE_ACC_SPLUNK_HEC_TARGET: ${{ secrets.TE_ACC_SPLUNK_HEC_TARGET }}
+          TE_ACC_OTLP_HTTP_TARGET: ${{ secrets.TE_ACC_OTLP_HTTP_TARGET }}
+          TE_ACC_OTLP_GRPC_TARGET: ${{ secrets.TE_ACC_OTLP_GRPC_TARGET }}
           TE_ENDPOINT_AGENT_ID: ${{ secrets.TE_ENDPOINT_AGENT_ID }}
           TE_API_ENDPOINT: 'https://api.stg.thousandeyes.com/v7'
           TE_ENDPOINT_AGENT_NAME: ${{ secrets.TE_ENDPOINT_AGENT_NAME }}

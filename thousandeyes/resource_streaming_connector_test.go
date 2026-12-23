@@ -49,7 +49,7 @@ func TestTelemetryCreateDoesNotRetry(t *testing.T) {
 		{
 			path: "/v7/operations/opentelemetry", resource: resourceOpenTelemetryOperation(),
 			config: map[string]interface{}{
-				"name": "operation", "enabled": true, "signal": "metric", "sources": []interface{}{"test-result"},
+				"name": "operation", "enabled": true, "signal": "metric", "sources": []interface{}{"web-rtc"},
 			},
 		},
 	} {
@@ -332,6 +332,8 @@ func TestStreamingConnectorRejectsInvalidConfiguration(t *testing.T) {
 		want                                   string
 		createOnly                             bool
 	}{
+		{name: "empty OpenTelemetry header value", connectorType: connectorTypeOpenTelemetry, transport: "http",
+			headers: []interface{}{map[string]interface{}{"name": "X-Empty", "value": ""}}, want: "headers[0].value must not be empty"},
 		{name: "missing OpenTelemetry transport", connectorType: connectorTypeOpenTelemetry, want: "require transport"},
 		{name: "invalid OpenTelemetry transport", connectorType: connectorTypeOpenTelemetry, transport: "udp", want: "require transport"},
 		{name: "gRPC with a path", connectorType: connectorTypeOpenTelemetry, transport: "grpc", target: "https://collector.example.test/v1/metrics", want: "gRPC connector target"},
@@ -378,7 +380,7 @@ func TestStreamingConnectorRejectsInvalidConfiguration(t *testing.T) {
 				return nil, nil
 			}))
 			_, err := resource.Diff(context.Background(), nil, terraform.NewResourceConfigRaw(config), apiClient)
-			require.Error(t, err)
+			require.ErrorContains(t, err, tc.want)
 			require.ErrorContains(t, resource.Create(data, apiClient), tc.want)
 			require.Empty(t, data.Id())
 			if !tc.createOnly {
@@ -830,6 +832,35 @@ func TestOpenTelemetryConnectorPlanValidatesKnownFieldsIndependently(t *testing.
 		} else {
 			require.ErrorContains(t, err, tc.want)
 		}
+	}
+}
+
+func TestOpenTelemetryConnectorPlanValidatesKnownHeaderValues(t *testing.T) {
+	resource := resourceConnector()
+	for _, tc := range []struct {
+		name, firstValue string
+		wantError        bool
+	}{
+		{"known empty value", "", true},
+		{"unknown value can resolve at apply", "first-header-value", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			values := emptyTerraformConfig(resource.CoreConfigSchema().ImpliedType())
+			values["name"] = cty.StringVal("collector")
+			values["type"] = cty.StringVal(connectorTypeOpenTelemetry)
+			values["transport"] = cty.StringVal("http")
+			values["target"] = cty.StringVal("https://collector.example.test")
+			values["headers"] = cty.ListVal([]cty.Value{
+				cty.ObjectVal(map[string]cty.Value{"name": cty.StringVal("X-Known"), "value": cty.StringVal(tc.firstValue)}),
+				cty.ObjectVal(map[string]cty.Value{"name": cty.StringVal("X-Unknown"), "value": cty.UnknownVal(cty.String)}),
+			})
+			_, err := diffTerraformConfigWithUnknowns(resource, values)
+			if tc.wantError {
+				require.ErrorContains(t, err, "headers[0].value must not be empty")
+			} else {
+				require.NoError(t, err)
+			}
+		})
 	}
 }
 

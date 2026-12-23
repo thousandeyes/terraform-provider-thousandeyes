@@ -221,6 +221,13 @@ func validateStreamingConnector(d interface{ Get(string) interface{} }, known fu
 		if transportKnown && transport != "http" && transport != "grpc" {
 			return fmt.Errorf("OpenTelemetry connectors require transport http or grpc")
 		}
+		if known("headers") {
+			for index, header := range d.Get("headers").([]interface{}) {
+				if header.(map[string]interface{})["value"].(string) == "" {
+					return fmt.Errorf("OpenTelemetry headers[%d].value must not be empty", index)
+				}
+			}
+		}
 		if known("authentication") {
 			return validateOpenTelemetryAuthentication(firstAuthMap(d.Get("authentication").([]interface{})))
 		}
@@ -252,6 +259,28 @@ func validateStreamingConnectorTarget(target, transport string) error {
 func parseConnectorHTTPSURL(raw string) (*url.URL, bool) {
 	parsed, err := url.Parse(raw)
 	return parsed, err == nil && parsed.Scheme == "https" && parsed.Hostname() != "" && parsed.User == nil && !strings.Contains(raw, "#")
+}
+
+func validateKnownOpenTelemetryHeaderValues(d *schema.ResourceDiff) error {
+	raw := d.GetRawConfig()
+	if !raw.IsKnown() || raw.IsNull() || !raw.Type().HasAttribute("headers") {
+		return nil
+	}
+	headers := raw.GetAttr("headers")
+	if !headers.IsKnown() || headers.IsNull() {
+		return nil
+	}
+	for index := range headers.LengthInt() {
+		header := headers.Index(cty.NumberIntVal(int64(index)))
+		if !header.IsKnown() || header.IsNull() {
+			continue
+		}
+		value := header.GetAttr("value")
+		if value.IsKnown() && (value.IsNull() || value.AsString() == "") {
+			return fmt.Errorf("OpenTelemetry headers[%d].value must not be empty", index)
+		}
+	}
+	return nil
 }
 
 func validateKnownOpenTelemetryAuthentication(d *schema.ResourceDiff) error {
