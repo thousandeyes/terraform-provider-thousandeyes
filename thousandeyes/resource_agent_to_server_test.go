@@ -1,8 +1,11 @@
 package thousandeyes
 
 import (
+	"fmt"
 	"os"
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/resource"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
@@ -16,6 +19,8 @@ func TestAccThousandEyesAgentToServer(t *testing.T) {
 		createResourceFile   string
 		updateResourceFile   string
 		resourceName         string
+		createTestName       string
+		updateTestName       string
 		checkDestroyFunction func(*terraform.State) error
 		checkCreateFunc      []resource.TestCheckFunc
 		checkUpdateFunc      []resource.TestCheckFunc
@@ -25,9 +30,10 @@ func TestAccThousandEyesAgentToServer(t *testing.T) {
 			createResourceFile:   "acceptance_resources/agent_to_server/basic.tf",
 			updateResourceFile:   "acceptance_resources/agent_to_server/update.tf",
 			resourceName:         resourceName,
+			createTestName:       "User Acceptance Test - Agent To Server",
+			updateTestName:       "User Acceptance Test - Agent To Server (Updated)",
 			checkDestroyFunction: testAccCheckAgentToServerResourceDestroy,
 			checkCreateFunc: []resource.TestCheckFunc{
-				resource.TestCheckResourceAttr(resourceName, "test_name", "User Acceptance Test - Agent To Server"),
 				resource.TestCheckResourceAttr(resourceName, "server", "api.stg.thousandeyes.com"),
 				resource.TestCheckResourceAttr(resourceName, "protocol", "tcp"),
 				resource.TestCheckResourceAttr(resourceName, "interval", "120"),
@@ -37,7 +43,6 @@ func TestAccThousandEyesAgentToServer(t *testing.T) {
 				resource.TestCheckResourceAttr(resourceName, "port", "81"),
 			},
 			checkUpdateFunc: []resource.TestCheckFunc{
-				resource.TestCheckResourceAttr(resourceName, "test_name", "User Acceptance Test - Agent To Server (Updated)"),
 				resource.TestCheckResourceAttr(resourceName, "server", "api.stg.thousandeyes.com"),
 				resource.TestCheckResourceAttr(resourceName, "protocol", "tcp"),
 				resource.TestCheckResourceAttr(resourceName, "interval", "300"),
@@ -52,9 +57,10 @@ func TestAccThousandEyesAgentToServer(t *testing.T) {
 			createResourceFile:   "acceptance_resources/agent_to_server/tcp_to_icmp.tf",
 			updateResourceFile:   "acceptance_resources/agent_to_server/icmp_from_tcp.tf",
 			resourceName:         resourceName,
+			createTestName:       "UAT - Agent To Server TCP",
+			updateTestName:       "UAT - Agent To Server ICMP",
 			checkDestroyFunction: testAccCheckAgentToServerResourceDestroy,
 			checkCreateFunc: []resource.TestCheckFunc{
-				resource.TestCheckResourceAttr(resourceName, "test_name", "UAT - Agent To Server TCP"),
 				resource.TestCheckResourceAttr(resourceName, "server", "api.stg.thousandeyes.com"),
 				resource.TestCheckResourceAttr(resourceName, "protocol", "tcp"),
 				resource.TestCheckResourceAttr(resourceName, "interval", "120"),
@@ -62,7 +68,6 @@ func TestAccThousandEyesAgentToServer(t *testing.T) {
 				resource.TestCheckResourceAttr(resourceName, "port", "443"),
 			},
 			checkUpdateFunc: []resource.TestCheckFunc{
-				resource.TestCheckResourceAttr(resourceName, "test_name", "UAT - Agent To Server ICMP"),
 				resource.TestCheckResourceAttr(resourceName, "server", "api.stg.thousandeyes.com"),
 				resource.TestCheckResourceAttr(resourceName, "protocol", "icmp"),
 				resource.TestCheckResourceAttr(resourceName, "interval", "120"),
@@ -73,18 +78,23 @@ func TestAccThousandEyesAgentToServer(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
+			runID := strconv.FormatInt(time.Now().UnixNano(), 36)
+			createTestName := fmt.Sprintf("%s %s", tc.createTestName, runID)
+			updateTestName := fmt.Sprintf("%s %s", tc.updateTestName, runID)
+			checkCreate := append(tc.checkCreateFunc, resource.TestCheckResourceAttr(resourceName, "test_name", createTestName))
+			checkUpdate := append(tc.checkUpdateFunc, resource.TestCheckResourceAttr(resourceName, "test_name", updateTestName))
 			resource.Test(t, resource.TestCase{
 				PreCheck:          func() { testAccPreCheck(t) },
 				ProviderFactories: providerFactories,
 				CheckDestroy:      tc.checkDestroyFunction,
 				Steps: []resource.TestStep{
 					{
-						Config: testAccThousandEyesAgentToServerConfig(tc.createResourceFile),
-						Check:  resource.ComposeTestCheckFunc(tc.checkCreateFunc...),
+						Config: testAccThousandEyesAgentToServerConfig(t, tc.createResourceFile, createTestName),
+						Check:  resource.ComposeTestCheckFunc(checkCreate...),
 					},
 					{
-						Config: testAccThousandEyesAgentToServerConfig(tc.updateResourceFile),
-						Check:  resource.ComposeTestCheckFunc(tc.checkUpdateFunc...),
+						Config: testAccThousandEyesAgentToServerConfig(t, tc.updateResourceFile, updateTestName),
+						Check:  resource.ComposeTestCheckFunc(checkUpdate...),
 					},
 				},
 			})
@@ -106,12 +116,12 @@ func testAccCheckAgentToServerResourceDestroy(s *terraform.State) error {
 	return testAccCheckResourceDestroy(resourceList, s)
 }
 
-func testAccThousandEyesAgentToServerConfig(testResource string) string {
+func testAccThousandEyesAgentToServerConfig(t *testing.T, testResource, testName string) string {
 	content, err := os.ReadFile(testResource)
 	if err != nil {
 		panic(err)
 	}
-	return string(content)
+	return testAccConfigWithTestName(t, string(content), testResource, testName)
 }
 
 func getAgentToServer(id string) (interface{}, error) {

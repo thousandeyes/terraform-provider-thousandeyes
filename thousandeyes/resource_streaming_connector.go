@@ -30,9 +30,6 @@ func parseConnectorImportID(value string) (connectorType, connectorID string, er
 	if !hasType {
 		connectorType, connectorID = connectorTypeGeneric, value
 	}
-	if connectorType != connectorTypeGeneric && !isStreamingConnector(connectorType) {
-		return "", "", fmt.Errorf("unsupported connector import type %q", connectorType)
-	}
 	if connectorID == "" || strings.Contains(connectorID, "/") {
 		return "", "", fmt.Errorf("connector import requires an ID or a type/ID pair")
 	}
@@ -43,6 +40,9 @@ func resourceConnectorImport(_ context.Context, d *schema.ResourceData, _ interf
 	connectorType, connectorID, err := parseConnectorImportID(d.Id())
 	if err != nil {
 		return nil, err
+	}
+	if connectorType != connectorTypeGeneric && !isStreamingConnector(connectorType) {
+		return nil, fmt.Errorf("unsupported connector import type %q", connectorType)
 	}
 	if err := d.Set("type", connectorType); err != nil {
 		return nil, err

@@ -1,8 +1,11 @@
 package thousandeyes
 
 import (
+	"fmt"
 	"os"
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/resource"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
@@ -11,6 +14,9 @@ import (
 
 func TestAccThousandEyesAgentToAgent(t *testing.T) {
 	var httpResourceName = "thousandeyes_agent_to_agent.test"
+	runID := strconv.FormatInt(time.Now().UnixNano(), 36)
+	createTestName := fmt.Sprintf("UAT A2A %s", runID)
+	updateTestName := fmt.Sprintf("UAT A2A %s Updated", runID)
 	var testCases = []struct {
 		name                 string
 		createResourceFile   string
@@ -27,7 +33,7 @@ func TestAccThousandEyesAgentToAgent(t *testing.T) {
 			resourceName:         httpResourceName,
 			checkDestroyFunction: testAccCheckAgentToAgentResourceDestroy,
 			checkCreateFunc: []resource.TestCheckFunc{
-				resource.TestCheckResourceAttr(httpResourceName, "test_name", "User Acceptance Test - Aget To Agent"),
+				resource.TestCheckResourceAttr(httpResourceName, "test_name", createTestName),
 				resource.TestCheckResourceAttr(httpResourceName, "direction", "bidirectional"),
 				resource.TestCheckResourceAttr(httpResourceName, "protocol", "tcp"),
 				resource.TestCheckResourceAttr(httpResourceName, "interval", "120"),
@@ -35,7 +41,7 @@ func TestAccThousandEyesAgentToAgent(t *testing.T) {
 				resource.TestCheckResourceAttr(httpResourceName, "alert_rules.#", "2"),
 			},
 			checkUpdateFunc: []resource.TestCheckFunc{
-				resource.TestCheckResourceAttr(httpResourceName, "test_name", "User Acceptance Test - Aget To Agent (Updated)"),
+				resource.TestCheckResourceAttr(httpResourceName, "test_name", updateTestName),
 				resource.TestCheckResourceAttr(httpResourceName, "direction", "bidirectional"),
 				resource.TestCheckResourceAttr(httpResourceName, "protocol", "tcp"),
 				resource.TestCheckResourceAttr(httpResourceName, "interval", "300"),
@@ -54,19 +60,19 @@ func TestAccThousandEyesAgentToAgent(t *testing.T) {
 				CheckDestroy:      tc.checkDestroyFunction,
 				Steps: []resource.TestStep{
 					{
-						Config: testAccThousandEyesAgentToAgentConfig(tc.createResourceFile),
+						Config: testAccThousandEyesAgentToAgentConfig(t, tc.createResourceFile, createTestName),
 						Check:  resource.ComposeTestCheckFunc(tc.checkCreateFunc...),
 					},
 					{
-						Config:   testAccThousandEyesAgentToAgentConfig(tc.createResourceFile),
+						Config:   testAccThousandEyesAgentToAgentConfig(t, tc.createResourceFile, createTestName),
 						PlanOnly: true,
 					},
 					{
-						Config: testAccThousandEyesAgentToAgentConfig(tc.updateResourceFile),
+						Config: testAccThousandEyesAgentToAgentConfig(t, tc.updateResourceFile, updateTestName),
 						Check:  resource.ComposeTestCheckFunc(tc.checkUpdateFunc...),
 					},
 					{
-						Config:   testAccThousandEyesAgentToAgentConfig(tc.updateResourceFile),
+						Config:   testAccThousandEyesAgentToAgentConfig(t, tc.updateResourceFile, updateTestName),
 						PlanOnly: true,
 					},
 				},
@@ -89,12 +95,12 @@ func testAccCheckAgentToAgentResourceDestroy(s *terraform.State) error {
 	return testAccCheckResourceDestroy(resourceList, s)
 }
 
-func testAccThousandEyesAgentToAgentConfig(testResource string) string {
+func testAccThousandEyesAgentToAgentConfig(t *testing.T, testResource, testName string) string {
 	content, err := os.ReadFile(testResource)
 	if err != nil {
 		panic(err)
 	}
-	return string(content)
+	return testAccConfigWithTestName(t, string(content), testResource, testName)
 }
 
 func getAgentToAgent(id string) (interface{}, error) {

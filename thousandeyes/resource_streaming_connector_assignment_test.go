@@ -14,13 +14,15 @@ import (
 
 func TestConnectorAssignmentImportRefresh(t *testing.T) {
 	for _, tc := range []struct {
-		name, importID, connectorType, body string
-		want                                []interface{}
+		name, importID, connectorType, body, stateID string
+		want                                         []interface{}
 	}{
-		{"legacy import and response", "connector-id", connectorTypeGeneric, `{"items":["webhook-2","webhook-1"]}`, []interface{}{"webhook-1", "webhook-2"}},
-		{"explicit generic import", "generic/connector-id", connectorTypeGeneric, `{"items":[]}`, nil},
-		{"Splunk import", "splunk-hec/connector-id", connectorTypeSplunkHEC, `{"operations":[{"type":"opentelemetry","id":"operation"}],"items":["legacy"]}`, []interface{}{"operation"}},
-		{"OpenTelemetry import without assignment", "opentelemetry/connector-id", connectorTypeOpenTelemetry, `{"operations":[],"items":["legacy"]}`, nil},
+		{"legacy import and response", "connector-id", connectorTypeGeneric, `{"items":["webhook-2","webhook-1"]}`, "connector-id", []interface{}{"webhook-1", "webhook-2"}},
+		{"explicit generic import", "generic/connector-id", connectorTypeGeneric, `{"items":[]}`, "connector-id", nil},
+		{"Splunk import", "splunk-hec/connector-id", connectorTypeSplunkHEC, `{"operations":[{"type":"opentelemetry","id":"operation"}],"items":["legacy"]}`, "connector-id", []interface{}{"operation"}},
+		{"OpenTelemetry import without assignment", "opentelemetry/connector-id", connectorTypeOpenTelemetry, `{"operations":[],"items":["legacy"]}`, "connector-id", nil},
+		{"Panorama import", "panorama/connector-id", connectorTypePanorama, `{"items":["operation"]}`, "panorama/connector-id", []interface{}{"operation"}},
+		{"Conjur import", "conjur/connector-id", connectorTypeConjur, `{"items":[]}`, "conjur/connector-id", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resource := resourceConnectorAssignment()
@@ -37,7 +39,7 @@ func TestConnectorAssignmentImportRefresh(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, imported, 1)
 			data = imported[0]
-			require.Equal(t, "connector-id", data.Id())
+			require.Equal(t, tc.stateID, data.Id())
 			require.Equal(t, "connector-id", data.Get("connector_id"))
 			require.Equal(t, tc.connectorType, data.Get("connector_type"))
 			require.ElementsMatch(t, tc.want, data.Get("operation_ids").(*schema.Set).List())

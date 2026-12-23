@@ -252,7 +252,7 @@ func TestStreamingConnectorAssignmentLifecycle(t *testing.T) {
 			require.NoError(t, resourceConnectorAssignmentUpdate(d, client))
 			require.Equal(t, []interface{}{"second"}, d.Get("operation_ids").(*schema.Set).List())
 			if connectorType != connectorTypeGeneric {
-				_, err := setConnectorOperations(client, connectorType, connectorID, []string{"one", "two"})
+				_, err := setConnectorOperations(client, connectorType, connectorID, []string{"one", "two"}, false)
 				require.ErrorContains(t, err, "at most one operation")
 			}
 			require.NoError(t, resourceConnectorAssignmentDelete(d, client))

@@ -8,7 +8,7 @@ import (
 var ConnectorAssignmentSchema = map[string]*schema.Schema{
 	"id": {
 		Type:        schema.TypeString,
-		Description: "The ID of this resource. Matches `connector_id`.",
+		Description: "The ID of this resource. Matches `connector_id` for generic and streaming connectors and `<connector_type>/<connector_id>` for Panorama and Conjur connectors.",
 		Computed:    true,
 	},
 	"connector_id": {
@@ -19,11 +19,11 @@ var ConnectorAssignmentSchema = map[string]*schema.Schema{
 	},
 	"connector_type": {
 		Type:         schema.TypeString,
-		Description:  "The connector type: generic, splunk-hec, or opentelemetry.",
+		Description:  "The connector type. Supported values are generic, splunk-hec, opentelemetry, panorama, and conjur.",
 		Optional:     true,
 		Default:      "generic",
 		ForceNew:     true,
-		ValidateFunc: validation.StringInSlice([]string{"generic", "splunk-hec", "opentelemetry"}, false),
+		ValidateFunc: validation.StringInSlice([]string{"generic", "splunk-hec", "opentelemetry", "panorama", "conjur"}, false),
 		DiffSuppressFunc: func(_, old, new string, _ *schema.ResourceData) bool {
 			return old == "" && new == "generic"
 		},
@@ -36,5 +36,11 @@ var ConnectorAssignmentSchema = map[string]*schema.Schema{
 			Type:         schema.TypeString,
 			ValidateFunc: validation.StringIsNotEmpty,
 		},
+	},
+	"confirm_disabled_objects": {
+		Type:        schema.TypeBool,
+		Description: "Whether to confirm disabling affected objects when changing Conjur connector assignments.",
+		Optional:    true,
+		Default:     false,
 	},
 }

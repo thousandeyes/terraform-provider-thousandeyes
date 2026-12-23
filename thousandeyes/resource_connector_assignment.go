@@ -8,8 +8,14 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/thousandeyes/terraform-provider-thousandeyes/thousandeyes/schemas"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/connectors"
+	previewConnectors "github.com/thousandeyes/thousandeyes-sdk-go/v4/connectors"
 	"github.com/thousandeyes/thousandeyes-sdk-go/v5/client"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/connectors"
+)
+
+const (
+	connectorTypePanorama = "panorama"
+	connectorTypeConjur   = "conjur"
 )
 
 func resourceConnectorAssignment() *schema.Resource {
@@ -29,7 +35,7 @@ func resourceConnectorAssignment() *schema.Resource {
 			}
 			return validateConnectorOperationCount(connectorType, knownConnectorOperationCount(d))
 		},
-		Description: "Manages operation assignments for a generic, Splunk HEC, or OpenTelemetry connector. Streaming connectors support at most one operation. This resource replaces all existing assignments with the configured operation IDs. Use an empty set to remove all assignments.",
+		Description: "Manages operation assignments for a generic, Splunk HEC, OpenTelemetry, Panorama, or Conjur connector. Streaming connectors support at most one operation. This resource replaces all existing assignments with the configured operation IDs. Use an empty set to remove all assignments. Do not manage the same relationship with this resource and `thousandeyes_operation_connector_assignment`.",
 		Importer: &schema.ResourceImporter{
 			StateContext: resourceConnectorAssignmentImport,
 		},
@@ -41,25 +47,34 @@ func resourceConnectorAssignmentImport(_ context.Context, d *schema.ResourceData
 	if err != nil {
 		return nil, err
 	}
+	switch connectorType {
+	case connectorTypeGeneric, connectorTypeSplunkHEC, connectorTypeOpenTelemetry, connectorTypePanorama, connectorTypeConjur:
+	default:
+		return nil, fmt.Errorf("unsupported connector assignment import type %q", connectorType)
+	}
 	if err := d.Set("connector_type", connectorType); err != nil {
 		return nil, err
 	}
 	if err := d.Set("connector_id", connectorID); err != nil {
 		return nil, err
 	}
-	d.SetId(connectorID)
+	if err := d.Set("confirm_disabled_objects", false); err != nil {
+		return nil, err
+	}
+	d.SetId(connectorAssignmentResourceID(connectorType, connectorID))
 	return []*schema.ResourceData{d}, resourceConnectorAssignmentRead(d, m)
 }
 
 func resourceConnectorAssignmentCreate(d *schema.ResourceData, m interface{}) error {
 	connectorID := d.Get("connector_id").(string)
+	connectorType := d.Get("connector_type").(string)
 	log.Printf("[INFO] Creating ThousandEyes Connector Assignment for connector %s", connectorID)
 
-	if _, err := setConnectorOperations(m.(*client.APIClient), d.Get("connector_type").(string), connectorID, expandOperationIDs(d)); err != nil {
+	if _, err := setConnectorOperations(m.(*client.APIClient), connectorType, connectorID, expandOperationIDs(d), d.Get("confirm_disabled_objects").(bool)); err != nil {
 		return err
 	}
 
-	d.SetId(connectorID)
+	d.SetId(connectorAssignmentResourceID(connectorType, connectorID))
 	return resourceConnectorAssignmentRead(d, m)
 }
 
@@ -96,15 +111,16 @@ func resourceConnectorAssignmentRead(d *schema.ResourceData, m interface{}) erro
 		return err
 	}
 
-	d.SetId(connectorID)
+	d.SetId(connectorAssignmentResourceID(connectorType, connectorID))
 	return nil
 }
 
 func resourceConnectorAssignmentUpdate(d *schema.ResourceData, m interface{}) error {
 	connectorID := d.Get("connector_id").(string)
+	connectorType := d.Get("connector_type").(string)
 	log.Printf("[INFO] Updating ThousandEyes Connector Assignment for connector %s", connectorID)
 
-	if _, err := setConnectorOperations(m.(*client.APIClient), d.Get("connector_type").(string), connectorID, expandOperationIDs(d)); err != nil {
+	if _, err := setConnectorOperations(m.(*client.APIClient), connectorType, connectorID, expandOperationIDs(d), d.Get("confirm_disabled_objects").(bool)); err != nil {
 		return err
 	}
 
@@ -117,9 +133,10 @@ func resourceConnectorAssignmentDelete(d *schema.ResourceData, m interface{}) er
 		connectorID = d.Id()
 	}
 
+	connectorType := d.Get("connector_type").(string)
 	log.Printf("[INFO] Deleting ThousandEyes Connector Assignment for connector %s", connectorID)
 
-	response, err := setConnectorOperations(m.(*client.APIClient), d.Get("connector_type").(string), connectorID, []string{})
+	response, err := setConnectorOperations(m.(*client.APIClient), connectorType, connectorID, []string{}, d.Get("confirm_disabled_objects").(bool))
 	if err != nil && (response == nil || response.StatusCode != http.StatusNotFound) {
 		return err
 	}
@@ -161,20 +178,31 @@ func knownConnectorOperationCount(d *schema.ResourceDiff) int {
 }
 
 func getConnectorOperations(apiClient *client.APIClient, connectorType, connectorID string) ([]string, *http.Response, error) {
+	ctx := apiClient.GetConfig().Context
+	switch connectorType {
+	case connectorTypePanorama:
+		api := (*connectors.PanoramaConnectorsAPIService)(&apiClient.Common)
+		assignments, response, err := SetAidFromContext(ctx, api.GetPanoramaConnectorOperations(connectorID)).Execute()
+		return assignments.GetItems(), response, err
+	case connectorTypeConjur:
+		api := (*connectors.CyberArkConjurConnectorsAPIService)(&apiClient.Common)
+		assignments, response, err := SetAidFromContext(ctx, api.GetConjurConnectorOperations(connectorID)).Execute()
+		return assignments.GetItems(), response, err
+	}
+
 	sdkClient := connectorSDKClient(apiClient)
-	ctx := sdkClient.GetConfig().Context
-	var assignments *connectors.OperationAssignments
+	var assignments *previewConnectors.OperationAssignments
 	var response *http.Response
 	var err error
 	switch connectorType {
 	case connectorTypeSplunkHEC:
-		api := (*connectors.SplunkHECConnectorsAPIService)(&sdkClient.Common)
+		api := (*previewConnectors.SplunkHECConnectorsAPIService)(&sdkClient.Common)
 		assignments, response, err = SetAidFromContext(ctx, api.ListSplunkHecConnectorOperations(connectorID)).Execute()
 	case connectorTypeOpenTelemetry:
-		api := (*connectors.OpenTelemetryConnectorsAPIService)(&sdkClient.Common)
+		api := (*previewConnectors.OpenTelemetryConnectorsAPIService)(&sdkClient.Common)
 		assignments, response, err = SetAidFromContext(ctx, api.ListOpenTelemetryConnectorOperations(connectorID)).Execute()
 	case "", connectorTypeGeneric:
-		api := (*connectors.GenericConnectorsAPIService)(&sdkClient.Common)
+		api := (*previewConnectors.GenericConnectorsAPIService)(&sdkClient.Common)
 		assignments, response, err = SetAidFromContext(ctx, api.ListGenericConnectorOperations(connectorID)).Execute()
 	default:
 		return nil, response, fmt.Errorf("unsupported connector type %q", connectorType)
@@ -206,26 +234,47 @@ func validateConnectorOperationCount(connectorType string, count int) error {
 	return nil
 }
 
-func setConnectorOperations(apiClient *client.APIClient, connectorType, connectorID string, operationIDs []string) (*http.Response, error) {
+func setConnectorOperations(apiClient *client.APIClient, connectorType, connectorID string, operationIDs []string, confirmDisabledObjects bool) (*http.Response, error) {
+	ctx := apiClient.GetConfig().Context
+	switch connectorType {
+	case connectorTypePanorama:
+		api := (*connectors.PanoramaConnectorsAPIService)(&apiClient.Common)
+		_, response, err := SetAidFromContext(ctx, api.SetPanoramaConnectorOperations(connectorID).RequestBody(operationIDs)).Execute()
+		return response, err
+	case connectorTypeConjur:
+		api := (*connectors.CyberArkConjurConnectorsAPIService)(&apiClient.Common)
+		req := api.SetConjurConnectorOperations(connectorID).RequestBody(operationIDs).ConfirmDisabledObjects(confirmDisabledObjects)
+		_, response, err := SetAidFromContext(ctx, req).Execute()
+		return response, err
+	}
+
 	if err := validateConnectorOperationCount(connectorType, len(operationIDs)); err != nil {
 		return nil, err
 	}
 	sdkClient := connectorSDKClient(apiClient)
-	ctx := sdkClient.GetConfig().Context
 	var response *http.Response
 	var err error
 	switch connectorType {
 	case connectorTypeSplunkHEC:
-		api := (*connectors.SplunkHECConnectorsAPIService)(&sdkClient.Common)
+		api := (*previewConnectors.SplunkHECConnectorsAPIService)(&sdkClient.Common)
 		_, response, err = SetAidFromContext(ctx, api.SetSplunkHecConnectorOperations(connectorID).RequestBody(operationIDs)).Execute()
 	case connectorTypeOpenTelemetry:
-		api := (*connectors.OpenTelemetryConnectorsAPIService)(&sdkClient.Common)
+		api := (*previewConnectors.OpenTelemetryConnectorsAPIService)(&sdkClient.Common)
 		_, response, err = SetAidFromContext(ctx, api.SetOpenTelemetryConnectorOperations(connectorID).RequestBody(operationIDs)).Execute()
 	case "", connectorTypeGeneric:
-		api := (*connectors.GenericConnectorsAPIService)(&sdkClient.Common)
+		api := (*previewConnectors.GenericConnectorsAPIService)(&sdkClient.Common)
 		_, response, err = SetAidFromContext(ctx, api.SetGenericConnectorOperations(connectorID).RequestBody(operationIDs)).Execute()
 	default:
 		return nil, fmt.Errorf("unsupported connector type %q", connectorType)
 	}
 	return response, err
+}
+
+func connectorAssignmentResourceID(connectorType, connectorID string) string {
+	switch connectorType {
+	case connectorTypePanorama, connectorTypeConjur:
+		return connectorType + "/" + connectorID
+	default:
+		return connectorID
+	}
 }
