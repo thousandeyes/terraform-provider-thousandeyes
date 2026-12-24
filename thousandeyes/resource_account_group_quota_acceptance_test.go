@@ -3,6 +3,7 @@ package thousandeyes
 import (
 	"fmt"
 	"maps"
+	"net/http"
 	"os"
 	"regexp"
 	"strconv"
@@ -35,21 +36,28 @@ func TestAccThousandEyesAccountGroupQuotaInsufficientPermissions(t *testing.T) {
 	if os.Getenv("TF_ACC") == "" {
 		t.Skip("Acceptance tests skipped unless env 'TF_ACC' set")
 	}
-	restrictedToken := strings.TrimSpace(os.Getenv("TE_TOKEN_QUOTA_RESTRICTED"))
+	restrictedToken := strings.TrimSpace(os.Getenv("TE_READONLY_TOKEN"))
 	if restrictedToken == "" {
 		if os.Getenv("GITHUB_ACTIONS") == "true" {
-			t.Fatal("TE_TOKEN_QUOTA_RESTRICTED must be configured in CI with a token lacking Edit organization and account group quotas")
+			t.Fatal("TE_READONLY_TOKEN must be configured in CI with a token lacking Edit organization and account group quotas")
 		}
-		t.Skip("set TE_TOKEN_QUOTA_RESTRICTED to run the restricted-permission acceptance test")
+		t.Skip("set TE_READONLY_TOKEN to run the restricted-permission acceptance test")
 	}
 	t.Setenv("TE_TOKEN", restrictedToken)
 	testAccQuotaPreCheck(t)
+
+	// Check the restricted credential before Terraform can attempt to assign a quota.
+	_, response, err := quotasAPI(testClient).GetQuotas().Execute()
+	require.Error(t, err, "GET /quotas must deny TE_READONLY_TOKEN")
+	require.NotNil(t, response, "expected an HTTP response from GET /quotas")
+	require.Equal(t, http.StatusForbidden, response.StatusCode, "GET /quotas must return HTTP 403 for TE_READONLY_TOKEN")
+
 	config := testAccAccountGroupQuotaConfigWithValue(1500)
 	testAccRunQuotaCase(t, resource.TestCase{
 		ProviderFactories: providerFactories,
 		Steps: []resource.TestStep{{
 			Config:      config,
-			ExpectError: regexp.MustCompile("insufficient permissions"),
+			ExpectError: regexp.MustCompile(`unable to assign ThousandEyes account group quota:\W+insufficient\W+permissions`),
 		}},
 	})
 }

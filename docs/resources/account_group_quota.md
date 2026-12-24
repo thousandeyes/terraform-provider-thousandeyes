@@ -9,7 +9,7 @@ description: |-
 
 Manages a quota assignment for one account group within an organization. The resource assigns, reads, updates, and removes the quota for the configured organization and account group while preserving other account-group assignments.
 
-The API token must have the `Edit organization and account group quotas` management permission. A token without this permission will receive an actionable insufficient-permissions error.
+The API token must have the `Edit organization and account group quotas` management permission. Import IDs use the format `<organization_id>/<account_group_id>`.
 
 ## Example Usage
 
