@@ -60,7 +60,6 @@ func TestAlertSuppressionWindowAssignmentLifecycle(t *testing.T) {
 	require.False(t, diags.HasError(), "%v", diags)
 	require.Equal(t, assignmentWindowID, state.ID, "drift must not remove the assignment from state")
 	require.Equal(t, "0", state.Attributes["test_ids.#"])
-	require.Equal(t, "2", state.Attributes["managed_test_ids.#"])
 
 	state = applyAssignment(t, r, config, state, client)
 	require.ElementsMatch(t, []string{"outside", "added-outside", "api", "website"}, window.tests)
@@ -89,14 +88,14 @@ func TestAlertSuppressionWindowAssignmentDeletionAfterRefreshOnly(t *testing.T) 
 	state, diags := r.RefreshWithoutUpgrade(ctx, state, client)
 	require.False(t, diags.HasError(), "%v", diags)
 	require.Equal(t, "0", state.Attributes["test_ids.#"])
-	// The tests reappeared after the saved refresh. The assignment still
-	// owns them and Delete must send an explicit empty testIds array.
+	// Refresh found that neither configured test is attached, so the prior
+	// test_ids state is empty. Destroy leaves any later external changes alone.
 	window.tests = []string{"api", "website"}
 	state, diags = r.Apply(ctx, state, &terraform.InstanceDiff{Destroy: true}, client)
 	require.False(t, diags.HasError(), "%v", diags)
 	require.Nil(t, state)
-	require.Len(t, window.writes, 2)
-	require.JSONEq(t, `[]`, window.writes[1].tests)
+	require.Len(t, window.writes, 1)
+	require.ElementsMatch(t, []string{"api", "website"}, window.tests)
 }
 
 func TestAlertSuppressionWindowAssignmentEmptySet(t *testing.T) {
@@ -105,7 +104,6 @@ func TestAlertSuppressionWindowAssignmentEmptySet(t *testing.T) {
 	client := newAlertSuppressionWindowTestClient(window.transport(t), assignmentAccountGroupID)
 	state := applyAssignment(t, r, assignmentConfig("api", "website"), nil, client)
 	state = applyAssignment(t, r, assignmentConfig(), state, client)
-	require.Equal(t, "0", state.Attributes["managed_test_ids.#"])
 	require.Equal(t, []string{"outside"}, window.tests)
 }
 

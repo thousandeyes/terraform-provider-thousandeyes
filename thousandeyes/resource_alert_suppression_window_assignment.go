@@ -1,7 +1,6 @@
 package thousandeyes
 
 import (
-	"context"
 	"fmt"
 	"slices"
 
@@ -18,12 +17,6 @@ func resourceAlertSuppressionWindowAssignment() *schema.Resource {
 		Read:   resourceAlertSuppressionWindowAssignmentRead,
 		Update: resourceAlertSuppressionWindowAssignmentUpdate,
 		Delete: resourceAlertSuppressionWindowAssignmentDelete,
-		CustomizeDiff: func(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
-			if d.HasChange("test_ids") {
-				return d.SetNewComputed("managed_test_ids")
-			}
-			return nil
-		},
 		Description: `Manages a set of test assignments on one existing alert suppression window in the configured account group.
 
 The resource preserves the window's schedule, settings, and test associations outside its managed set. Adding an already associated test to test_ids brings that association under Terraform management. Keep one assignment resource per window so the same test association is not managed twice.
@@ -41,7 +34,7 @@ func resourceAlertSuppressionWindowAssignmentCreate(d *schema.ResourceData, m in
 		return err
 	}
 	d.SetId(windowID)
-	return d.Set("managed_test_ids", desired)
+	return nil
 }
 
 func resourceAlertSuppressionWindowAssignmentRead(d *schema.ResourceData, m interface{}) error {
@@ -57,7 +50,7 @@ func resourceAlertSuppressionWindowAssignmentRead(d *schema.ResourceData, m inte
 	if err != nil {
 		return err
 	}
-	managed := alertSuppressionWindowAssignmentIDs(d.Get("managed_test_ids"))
+	managed := alertSuppressionWindowAssignmentIDs(d.Get("test_ids"))
 	present := alertSuppressionWindowIDSet(current)
 	attached := make([]string, 0, len(managed))
 	for _, id := range managed {
@@ -69,7 +62,7 @@ func resourceAlertSuppressionWindowAssignmentRead(d *schema.ResourceData, m inte
 }
 
 func resourceAlertSuppressionWindowAssignmentUpdate(d *schema.ResourceData, m interface{}) error {
-	prior, _ := d.GetChange("managed_test_ids")
+	prior, _ := d.GetChange("test_ids")
 	desired := alertSuppressionWindowAssignmentIDs(d.Get("test_ids"))
 	if err := reconcileAlertSuppressionWindowAssignments(m.(*client.APIClient), d.Id(), alertSuppressionWindowAssignmentIDs(prior), desired); err != nil {
 		// Keep the prior ownership in state so an unsuccessful update doesn't
@@ -77,11 +70,11 @@ func resourceAlertSuppressionWindowAssignmentUpdate(d *schema.ResourceData, m in
 		d.Partial(true)
 		return err
 	}
-	return d.Set("managed_test_ids", desired)
+	return nil
 }
 
 func resourceAlertSuppressionWindowAssignmentDelete(d *schema.ResourceData, m interface{}) error {
-	prior, _ := d.GetChange("managed_test_ids")
+	prior, _ := d.GetChange("test_ids")
 	err := reconcileAlertSuppressionWindowAssignments(m.(*client.APIClient), d.Id(), alertSuppressionWindowAssignmentIDs(prior), nil)
 	if err != nil && !isAlertSuppressionWindowNotFound(err) {
 		d.Partial(true)

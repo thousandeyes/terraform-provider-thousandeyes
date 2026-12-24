@@ -24,10 +24,4 @@ var AlertSuppressionWindowAssignmentSchema = map[string]*schema.Schema{
 		Required:    true,
 		Elem:        &schema.Schema{Type: schema.TypeString, ValidateFunc: validation.StringIsNotWhiteSpace},
 	},
-	"managed_test_ids": {
-		Type:        schema.TypeSet,
-		Description: "The last applied set of test IDs. This tracks which associations belong to this assignment even when refresh finds that a test was detached outside Terraform.",
-		Computed:    true,
-		Elem:        &schema.Schema{Type: schema.TypeString},
-	},
 }
