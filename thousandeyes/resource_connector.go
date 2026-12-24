@@ -11,8 +11,8 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/thousandeyes/terraform-provider-thousandeyes/thousandeyes/schemas"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/connectors"
 	"github.com/thousandeyes/thousandeyes-sdk-go/v5/client"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/connectors"
 )
 
 func resourceConnector() *schema.Resource {
@@ -35,7 +35,7 @@ func resourceConnectorCreate(d *schema.ResourceData, m interface{}) error {
 	if isStreamingConnector(d.Get("type").(string)) {
 		return writeStreamingConnector(d, apiClient, true)
 	}
-	api := (*connectors.GenericConnectorsAPIService)(&connectorSDKClient(apiClient).Common)
+	api := (*connectors.GenericConnectorsAPIService)(&apiClient.Common)
 
 	log.Printf("[INFO] Creating ThousandEyes Connector")
 
@@ -58,11 +58,10 @@ func resourceConnectorCreate(d *schema.ResourceData, m interface{}) error {
 
 func resourceConnectorRead(d *schema.ResourceData, m interface{}) error {
 	apiClient := connectorClientWithoutDebug(m.(*client.APIClient))
-	sdkClient := connectorSDKClient(apiClient)
 	if isStreamingConnector(d.Get("type").(string)) {
-		return readStreamingConnector(d, sdkClient)
+		return readStreamingConnector(d, apiClient)
 	}
-	api := (*connectors.GenericConnectorsAPIService)(&sdkClient.Common)
+	api := (*connectors.GenericConnectorsAPIService)(&apiClient.Common)
 
 	log.Printf("[INFO] Reading ThousandEyes Connector %s", d.Id())
 
@@ -87,7 +86,7 @@ func resourceConnectorUpdate(d *schema.ResourceData, m interface{}) error {
 	if isStreamingConnector(d.Get("type").(string)) {
 		return writeStreamingConnector(d, apiClient, false)
 	}
-	api := (*connectors.GenericConnectorsAPIService)(&connectorSDKClient(apiClient).Common)
+	api := (*connectors.GenericConnectorsAPIService)(&apiClient.Common)
 
 	log.Printf("[INFO] Updating ThousandEyes Connector %s", d.Id())
 
@@ -105,11 +104,10 @@ func resourceConnectorUpdate(d *schema.ResourceData, m interface{}) error {
 
 func resourceConnectorDelete(d *schema.ResourceData, m interface{}) error {
 	apiClient := connectorClientWithoutDebug(m.(*client.APIClient))
-	sdkClient := connectorSDKClient(apiClient)
 	if isStreamingConnector(d.Get("type").(string)) {
-		return deleteStreamingConnector(d, sdkClient)
+		return deleteStreamingConnector(d, apiClient)
 	}
-	api := (*connectors.GenericConnectorsAPIService)(&sdkClient.Common)
+	api := (*connectors.GenericConnectorsAPIService)(&apiClient.Common)
 
 	log.Printf("[INFO] Deleting ThousandEyes Connector %s", d.Id())
 

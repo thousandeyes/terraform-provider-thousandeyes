@@ -206,8 +206,8 @@ func TestAccCredentialVaultOperationConnectorAssignments(t *testing.T) {
 				if err != nil && (httpResp == nil || httpResp.StatusCode != http.StatusNotFound) {
 					return err
 				}
-				if assignments != nil && len(assignments.Items) != 0 {
-					return fmt.Errorf("expected no operation connector assignments after destroy, found %d", len(assignments.Items))
+				if len(assignments) != 0 {
+					return fmt.Errorf("expected no operation connector assignments after destroy, found %d", len(assignments))
 				}
 			}
 			return nil

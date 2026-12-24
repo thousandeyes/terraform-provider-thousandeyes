@@ -1,7 +1,6 @@
 package thousandeyes
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,9 +14,8 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
-	previewClient "github.com/thousandeyes/thousandeyes-sdk-go/v4/client"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/connectors"
 	"github.com/thousandeyes/thousandeyes-sdk-go/v5/client"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/connectors"
 )
 
 func resourceOpenTelemetryOperation() *schema.Resource {
@@ -132,7 +130,7 @@ func resourceOpenTelemetryOperationCreate(d *schema.ResourceData, m interface{})
 	if err != nil {
 		return err
 	}
-	apiClient := openTelemetryOperationSDKClient(telemetryCreateClient(m.(*client.APIClient)))
+	apiClient := telemetryCreateClient(connectorClientWithoutDebug(m.(*client.APIClient)))
 	api := (*connectors.OpenTelemetryOperationsAPIService)(&apiClient.Common)
 	req := api.CreateOpenTelemetryOperation().OpenTelemetryOperation(operation)
 	result, response, err := SetAidFromContext(apiClient.GetConfig().Context, req).Execute()
@@ -143,7 +141,7 @@ func resourceOpenTelemetryOperationCreate(d *schema.ResourceData, m interface{})
 }
 
 func resourceOpenTelemetryOperationRead(d *schema.ResourceData, m interface{}) error {
-	apiClient := openTelemetryOperationSDKClient(m.(*client.APIClient))
+	apiClient := connectorClientWithoutDebug(m.(*client.APIClient))
 	api := (*connectors.OpenTelemetryOperationsAPIService)(&apiClient.Common)
 	req := api.GetOpenTelemetryOperation(d.Id())
 	result, response, err := SetAidFromContext(apiClient.GetConfig().Context, req).Execute()
@@ -162,7 +160,7 @@ func resourceOpenTelemetryOperationUpdate(d *schema.ResourceData, m interface{})
 	if err != nil {
 		return err
 	}
-	apiClient := openTelemetryOperationSDKClient(m.(*client.APIClient))
+	apiClient := connectorClientWithoutDebug(m.(*client.APIClient))
 	api := (*connectors.OpenTelemetryOperationsAPIService)(&apiClient.Common)
 	req := api.UpdateOpenTelemetryOperation(d.Id()).OpenTelemetryOperation(operation)
 	result, response, err := SetAidFromContext(apiClient.GetConfig().Context, req).Execute()
@@ -173,7 +171,7 @@ func resourceOpenTelemetryOperationUpdate(d *schema.ResourceData, m interface{})
 }
 
 func resourceOpenTelemetryOperationDelete(d *schema.ResourceData, m interface{}) error {
-	apiClient := openTelemetryOperationSDKClient(m.(*client.APIClient))
+	apiClient := connectorClientWithoutDebug(m.(*client.APIClient))
 	api := (*connectors.OpenTelemetryOperationsAPIService)(&apiClient.Common)
 	req := api.DeleteOpenTelemetryOperation(d.Id())
 	response, err := SetAidFromContext(apiClient.GetConfig().Context, req).Execute()
@@ -246,103 +244,6 @@ func redactOpenTelemetryToken(message, token string) string {
 	return message
 }
 
-// The operation API and the alpha SDK use different names for filter fields.
-// Translate at the SDK boundary so the generated client still handles operation
-// requests and responses for all supported signal and data model versions.
-func openTelemetryOperationSDKClient(apiClient *client.APIClient) *previewClient.APIClient {
-	sdkClient := connectorSDKClient(connectorClientWithoutDebug(apiClient))
-	httpClient := sdkClient.GetConfig().HTTPClient
-	httpClient.Transport = openTelemetryOperationTransport{base: httpClient.Transport}
-	return sdkClient
-}
-
-type openTelemetryOperationTransport struct {
-	base http.RoundTripper
-}
-
-func (t openTelemetryOperationTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if (req.Method == http.MethodPost || req.Method == http.MethodPut) && req.Body != nil {
-		body, err := readOpenTelemetryOperationBody(req.Body, false)
-		if err != nil {
-			return nil, err
-		}
-		req = req.Clone(req.Context())
-		req.ContentLength = int64(len(body))
-		req.Header.Del("Content-Length")
-		req.GetBody = func() (io.ReadCloser, error) {
-			return io.NopCloser(bytes.NewReader(body)), nil
-		}
-		req.Body = io.NopCloser(bytes.NewReader(body))
-	}
-
-	resp, err := t.base.RoundTrip(req)
-	if err != nil || resp == nil || resp.Body == nil || req.Method == http.MethodDelete ||
-		resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return resp, err
-	}
-
-	body, err := readOpenTelemetryOperationBody(resp.Body, true)
-	if err != nil {
-		return nil, err
-	}
-	resp.Body = io.NopCloser(bytes.NewReader(body))
-	resp.ContentLength = int64(len(body))
-	resp.Header.Del("Content-Length")
-	return resp, nil
-}
-
-func readOpenTelemetryOperationBody(body io.ReadCloser, toSDK bool) ([]byte, error) {
-	payload, err := io.ReadAll(body)
-	closeErr := body.Close()
-	if err != nil {
-		return nil, err
-	}
-	if closeErr != nil {
-		return nil, closeErr
-	}
-	var operation map[string]json.RawMessage
-	if err := json.Unmarshal(payload, &operation); err != nil {
-		return payload, nil
-	}
-
-	var processors map[string]json.RawMessage
-	if err := json.Unmarshal(operation["processors"], &processors); err != nil {
-		return payload, nil
-	}
-	var filter map[string]json.RawMessage
-	if err := json.Unmarshal(processors["filter"], &filter); err != nil {
-		return payload, nil
-	}
-	changed := false
-	for _, field := range [...]struct{ api, sdk string }{
-		{"attributes", "attributesFilter"},
-		{"metrics", "metricsFilter"},
-		{"testTypes", "testTypesFilter"},
-	} {
-		from, to := field.sdk, field.api
-		if toSDK {
-			from, to = to, from
-		}
-		if value, ok := filter[from]; ok {
-			filter[to] = value
-			delete(filter, from)
-			changed = true
-		}
-	}
-	if !changed {
-		return payload, nil
-	}
-	processors["filter"], err = json.Marshal(filter)
-	if err != nil {
-		return nil, err
-	}
-	operation["processors"], err = json.Marshal(processors)
-	if err != nil {
-		return nil, err
-	}
-	return json.Marshal(operation)
-}
-
 // The SDK wraps the four signal/version models in discriminated unions. These
 // fields are shared across the variants and let Terraform use one schema.
 type openTelemetryOperationSettings struct {
@@ -375,9 +276,9 @@ type openTelemetryProcessors struct {
 }
 
 type openTelemetryFilter struct {
-	TestTypes  *openTelemetryInclusions `json:"testTypesFilter,omitempty"`
-	Metrics    *openTelemetryExclusions `json:"metricsFilter,omitempty"`
-	Attributes *openTelemetryExclusions `json:"attributesFilter,omitempty"`
+	TestTypes  *openTelemetryInclusions `json:"testTypes,omitempty"`
+	Metrics    *openTelemetryExclusions `json:"metrics,omitempty"`
+	Attributes *openTelemetryExclusions `json:"attributes,omitempty"`
 }
 
 type openTelemetryInclusions struct {

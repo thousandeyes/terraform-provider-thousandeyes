@@ -1,13 +1,12 @@
 module github.com/thousandeyes/terraform-provider-thousandeyes
 
-go 1.26.12
+go 1.26.0
 
 require (
 	github.com/hashicorp/go-cty v1.4.1-0.20200414143053-d3edf31b6320
 	github.com/hashicorp/terraform-plugin-docs v0.21.0
 	github.com/hashicorp/terraform-plugin-sdk/v2 v2.36.1
 	github.com/stretchr/testify v1.8.4
-	github.com/thousandeyes/thousandeyes-sdk-go/v4 v4.2.0-alpha.1
 )
 
 require (
@@ -65,7 +64,7 @@ require (
 	github.com/rivo/uniseg v0.2.0 // indirect
 	github.com/shopspring/decimal v1.3.1 // indirect
 	github.com/spf13/cast v1.5.0 // indirect
-	github.com/thousandeyes/thousandeyes-sdk-go/v5 v5.0.0
+	github.com/thousandeyes/thousandeyes-sdk-go/v5 v5.1.0-alpha.1
 	github.com/vmihailenco/msgpack v4.0.4+incompatible // indirect
 	github.com/vmihailenco/msgpack/v5 v5.4.1 // indirect
 	github.com/vmihailenco/tagparser/v2 v2.0.0 // indirect

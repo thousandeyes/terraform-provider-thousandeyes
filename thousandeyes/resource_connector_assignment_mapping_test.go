@@ -100,6 +100,39 @@ func TestSetOperationConnectorsRequestMapping(t *testing.T) {
 	}
 }
 
+func TestOperationConnectorAssignmentReadMapping(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		want       []string
+	}{
+		{"legacy items", `{"items":["connector-1"]}`, []string{"connector-1"}},
+		{"typed connectors", `{"connectors":[{"id":"connector-1","type":"conjur"}]}`, []string{"connector-1"}},
+		{"empty typed connectors", `{"connectors":[],"items":["stale-id"]}`, []string{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resource := resourceOperationConnectorAssignment()
+			data := schema.TestResourceDataRaw(t, resource.Schema, map[string]interface{}{
+				"operation_type": "credential-vault",
+				"operation_id":   "operation-id",
+				"connector_ids":  []interface{}{"old-connector"},
+			})
+			data.SetId("credential-vault/operation-id")
+			client := newStreamingConnectorTestClient(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.Method != http.MethodGet || req.URL.Path != "/v7/operations/credential-vault/operation-id/connectors" {
+					t.Fatalf("unexpected request %s %s", req.Method, req.URL.Path)
+				}
+				return jsonResponse(http.StatusOK, tc.body), nil
+			}))
+			if err := resource.Read(data, client); err != nil {
+				t.Fatalf("read operation connector assignment: %v", err)
+			}
+			if got := expandConnectorIDs(data); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("connector IDs = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestPanoramaConnectorAssignmentLifecycleMapping(t *testing.T) {
 	requests := []struct {
 		method       string

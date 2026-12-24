@@ -12,7 +12,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/resource"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/connectors"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/connectors"
 )
 
 const (
@@ -328,7 +328,7 @@ func testAccStreamingImport(address, kind string, connectorID *string, ignore []
 func testAccCheckSplunkSettings(source, sourceType, index string) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
 		id := s.RootModule().Resources[accStreamingConnector].Primary.ID
-		client := connectorSDKClient(connectorClientWithoutDebug(testClient))
+		client := connectorClientWithoutDebug(testClient)
 		api := (*connectors.SplunkHECConnectorsAPIService)(&client.Common)
 		connector, _, err := SetAidFromContext(client.GetConfig().Context, api.GetSplunkHecConnector(id)).Execute()
 		if err != nil {
@@ -350,7 +350,7 @@ func testAccCheckSplunkSettings(source, sourceType, index string) resource.TestC
 func testAccCheckOTLPHeaders(transport, lowerValue string) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
 		id := s.RootModule().Resources[accStreamingConnector].Primary.ID
-		client := connectorSDKClient(connectorClientWithoutDebug(testClient))
+		client := connectorClientWithoutDebug(testClient)
 		api := (*connectors.OpenTelemetryConnectorsAPIService)(&client.Common)
 		connector, _, err := SetAidFromContext(client.GetConfig().Context, api.GetOpenTelemetryConnector(id)).Execute()
 		if err != nil {
@@ -394,9 +394,8 @@ func testAccCheckOperationReplaced(originalID *string) resource.TestCheckFunc {
 		if currentID == *originalID {
 			return fmt.Errorf("operation %s was updated in place", *originalID)
 		}
-		client := connectorSDKClient(testClient)
-		api := (*connectors.OpenTelemetryOperationsAPIService)(&client.Common)
-		_, response, err := SetAidFromContext(client.GetConfig().Context, api.GetOpenTelemetryOperation(*originalID)).Execute()
+		api := (*connectors.OpenTelemetryOperationsAPIService)(&testClient.Common)
+		_, response, err := SetAidFromContext(testClient.GetConfig().Context, api.GetOpenTelemetryOperation(*originalID)).Execute()
 		if response == nil {
 			return fmt.Errorf("read replaced operation %s: %w", *originalID, err)
 		}
