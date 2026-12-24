@@ -2,6 +2,7 @@ package thousandeyes
 
 import (
 	"github.com/thousandeyes/thousandeyes-sdk-go/v5/administrative"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/alerts"
 	"github.com/thousandeyes/thousandeyes-sdk-go/v5/tags"
 	"github.com/thousandeyes/thousandeyes-sdk-go/v5/tests"
 )
@@ -31,6 +32,13 @@ func knownExpandTagsOptions() []tags.ExpandTagsOptions {
 	return filterUnknownEnumValues(
 		tags.AllowedExpandTagsOptionsEnumValues,
 		tags.EXPANDTAGSOPTIONS_UNKNOWN,
+	)
+}
+
+func knownExpandAlertTestOptions() []alerts.ExpandAlertTestOptions {
+	return filterUnknownEnumValues(
+		alerts.AllowedExpandAlertTestOptionsEnumValues,
+		alerts.EXPANDALERTTESTOPTIONS_UNKNOWN,
 	)
 }
 

@@ -1,0 +1,29 @@
+---
+page_title: "{{.Name}} {{.Type}} - {{.ProviderName}}"
+subcategory: ""
+description: |-
+  {{ .Description | trimspace }}
+---
+
+# {{.Name}} ({{.Type}})
+
+{{ .Description | trimspace }}
+
+## Example Usage
+
+{{ tffile "examples/data-sources/thousandeyes_alert_suppression_window/data-source.tf" }}
+
+## Lookup behavior
+
+- Set `window_id` to look up a window by ID. The data source GETs that window in the provider's configured account group (`account_group_id` or `TE_AID`).
+- Otherwise, set `name` to the exact window name. Matching is case-sensitive. Name lookup lists windows in the configured account group.
+- If both `window_id` and `name` are set, the window is fetched by ID and the stored name must match.
+- If no window matches, the data source returns an error.
+- If more than one window has the same name, the result is ambiguous and the data source returns an error listing the matching IDs. Look up by `window_id` instead.
+- The matched window ID is available as both `window_id` and the standard data source `id`.
+
+## Using the window ID
+
+Reference `data.thousandeyes_alert_suppression_window.<name>.id` or `data.thousandeyes_alert_suppression_window.<name>.window_id` in `thousandeyes_alert_suppression_window_assignment`.
+
+{{ .SchemaMarkdown | trimspace }}
