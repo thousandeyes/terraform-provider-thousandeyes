@@ -1,0 +1,60 @@
+---
+page_title: "{{.Name}} {{.Type}} - {{.ProviderName}}"
+subcategory: ""
+description: |-
+---
+
+# {{.Name}} ({{.Type}})
+
+{{ .Description | trimspace }}
+
+## Example Usage
+
+{{ tffile .ExampleFile }}
+
+## Supported sources
+
+| Signal | Data model | Sources |
+| --- | --- | --- |
+| `metric` | `v1` | `test-result` |
+| `metric` | `v2` | `test-result`, `web-rtc`, `local-network`, `connected-device` |
+| `log` | `v2` | `activity-log` |
+| `trace` | `v2` | `har`, `netpath` |
+
+For `test-result`, configure at least one test ID or tag ID in `network_app_synthetics_tests` or `endpoint_experience_tests`. The `web-rtc`, `connected-device`, and `activity-log` sources use the entire account group. Test and agent selectors do not narrow these sources. Exporting `activity-log` requires the **View activity log for all users in account group** permission (`AUDIT_USER_EVENTS_READ_ALL_USERS_IN_ACCOUNT`).
+
+Filter names are case-sensitive. Changing the signal or data model version replaces the operation. Removing a selector or filter from the configuration clears it on update. Keep at least one test ID or tag ID selector while using `test-result`.
+
+## Mapping settings from `/v7/streams`
+
+Configure the operation for data selection, a connector for delivery, and a connector assignment to connect them.
+
+| Stream setting | Terraform configuration |
+| --- | --- |
+| `name`, `enabled`, `signal`, `dataModelVersion` | Operation `name`, `enabled`, `signal`, and `data_model_version`. Use the desired stream name when configuring the operation. |
+| `testMatch` | Put `cea` test IDs in `network_app_synthetics_tests.test_ids` and `endpoint` test IDs in `endpoint_experience_tests.test_ids`. |
+| `tagMatch` | Put tag IDs for objects of type `test` in `network_app_synthetics_tests.tag_ids` and for `endpoint-test` in `endpoint_experience_tests.tag_ids`. Resolve legacy key/value pairs to tag IDs first. |
+| `endpointAgentTag`, `endpointAgentLabel` | Use `endpoint_agents.tag_ids` with the `local-network` source. For a stream configured by label, use the corresponding synchronized tag IDs from `endpointAgentTag`. |
+| `inputConfig.trace.har.enabled`, `inputConfig.trace.netpath.enabled` | Include `har` and `netpath` in `sources` for each enabled trace input. |
+| `inputConfig.metric.connectedDevices.enabled` | Include `connected-device` in the v2 metric `sources` when enabled. Select any other sources explicitly using the table above. |
+| `filters.testTypes.values` | Operation `test_types` includes the listed types on metric or trace operations. |
+| `filters.metricsFilter.excludedMetrics`, `filters.attributesFilter.excludedAttributes` | Operation `excluded_metrics` and `excluded_attributes`. Metric exclusions are available only for metric operations. Use the names supported by the operation's signal and data model version. |
+| `type`, `streamEndpointUrl`, `endpointType`, `customHeaders` | Connector `type` and `target`. For OpenTelemetry destinations, use `transport` and `headers`. Splunk HEC uses HTTP. |
+| `exporterConfig.authorization.oAuth2` | OpenTelemetry connector `authentication` with type `oauth-client-credentials`. Map the client ID, secret, token URL, and scope list to `oauth_client_id`, `oauth_client_secret`, `oauth_token_url`, and space-separated `oauth_scope`. |
+| `exporterConfig.splunkHec` | Splunk HEC connector `authentication` with type `splunk-hec-token` and connector `source`, `source_type`, and `index`. |
+
+The import ID is the operation ID from `/v7/operations/opentelemetry`.
+
+{{ .SchemaMarkdown | trimspace }}
+
+{{ if .HasImport -}}
+## Import
+
+Use an [import block](https://developer.hashicorp.com/terraform/language/import) with the operation ID. Partner-managed operations are read-only in the API. Use this resource for operations that you can update and delete.
+
+{{ tffile "examples/resources/thousandeyes_opentelemetry_operation/import.tf" }}
+
+Or use the Terraform CLI.
+
+{{ codefile "shell" .ImportFile }}
+{{- end }}

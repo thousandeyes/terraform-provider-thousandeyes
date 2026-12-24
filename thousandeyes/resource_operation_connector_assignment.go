@@ -62,7 +62,7 @@ func resourceOperationConnectorAssignmentRead(d *schema.ResourceData, m interfac
 	}
 	log.Printf("[INFO] Reading connector assignments for %s operation %s", operationType, operationID)
 
-	assignments, httpResp, err := getOperationConnectors(apiClient, operationType, operationID)
+	connectorIDs, httpResp, err := getOperationConnectors(apiClient, operationType, operationID)
 	if err != nil {
 		if httpResp != nil && httpResp.StatusCode == http.StatusNotFound {
 			log.Printf("[INFO] Operation %s not found, removing connector assignment from state", operationID)
@@ -72,10 +72,6 @@ func resourceOperationConnectorAssignmentRead(d *schema.ResourceData, m interfac
 		return err
 	}
 
-	connectorIDs := []string{}
-	if assignments != nil && assignments.Items != nil {
-		connectorIDs = assignments.Items
-	}
 	if err := d.Set("operation_type", operationType); err != nil {
 		return err
 	}
@@ -123,15 +119,31 @@ func expandConnectorIDs(d *schema.ResourceData) []string {
 	return connectorIDs
 }
 
-func getOperationConnectors(apiClient *client.APIClient, operationType, operationID string) (*connectors.Assignments, *http.Response, error) {
+func getOperationConnectors(apiClient *client.APIClient, operationType, operationID string) ([]string, *http.Response, error) {
 	api := (*connectors.OperationConnectorsAPIService)(&apiClient.Common)
 	req := api.GetOperationConnectors(operationType, operationID)
-	req = SetAidFromContext(apiClient.GetConfig().Context, req)
-	resp, httpResp, err := req.Execute()
-	return resp, httpResp, err
+	assignments, response, err := SetAidFromContext(apiClient.GetConfig().Context, req).Execute()
+	if err != nil {
+		return nil, response, err
+	}
+	if assignments == nil {
+		return nil, response, fmt.Errorf("operation connector assignments response is nil")
+	}
+	references, ok := assignments.GetConnectorsOk()
+	if !ok {
+		return assignments.GetItems(), response, nil
+	}
+	ids := make([]string, 0, len(references))
+	for _, connector := range references {
+		if connector.GetId() == "" {
+			return nil, response, fmt.Errorf("assigned connector was returned without an ID")
+		}
+		ids = append(ids, connector.GetId())
+	}
+	return ids, response, nil
 }
 
-func setOperationConnectors(apiClient *client.APIClient, operationType, operationID string, connectorIDs []string, confirmDisabledObjects bool) (*connectors.Assignments, *http.Response, error) {
+func setOperationConnectors(apiClient *client.APIClient, operationType, operationID string, connectorIDs []string, confirmDisabledObjects bool) (*connectors.ConnectorAssignments, *http.Response, error) {
 	api := (*connectors.OperationConnectorsAPIService)(&apiClient.Common)
 	req := api.SetOperationConnectors(operationType, operationID).RequestBody(connectorIDs)
 	if operationType == "credential-vault" {

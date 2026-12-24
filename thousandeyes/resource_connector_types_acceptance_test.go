@@ -206,8 +206,8 @@ func TestAccCredentialVaultOperationConnectorAssignments(t *testing.T) {
 				if err != nil && (httpResp == nil || httpResp.StatusCode != http.StatusNotFound) {
 					return err
 				}
-				if assignments != nil && len(assignments.Items) != 0 {
-					return fmt.Errorf("expected no operation connector assignments after destroy, found %d", len(assignments.Items))
+				if len(assignments) != 0 {
+					return fmt.Errorf("expected no operation connector assignments after destroy, found %d", len(assignments))
 				}
 			}
 			return nil
@@ -255,12 +255,12 @@ func TestAccConjurConnectorCredentialVaultAssignments(t *testing.T) {
 				if rs.Type != "thousandeyes_connector_assignment" {
 					continue
 				}
-				assignments, httpResp, err := getConnectorOperationsForType(testClient, "conjur", rs.Primary.Attributes["connector_id"])
+				assignments, httpResp, err := getConnectorOperations(testClient, connectorTypeConjur, rs.Primary.Attributes["connector_id"])
 				if err != nil && (httpResp == nil || httpResp.StatusCode != http.StatusNotFound) {
 					return err
 				}
-				if assignments != nil && len(assignments.Items) != 0 {
-					return fmt.Errorf("expected no Conjur connector assignments after destroy, found %d", len(assignments.Items))
+				if len(assignments) != 0 {
+					return fmt.Errorf("expected no Conjur connector assignments after destroy, found %d", len(assignments))
 				}
 			}
 			return nil

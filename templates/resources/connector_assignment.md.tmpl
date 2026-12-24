@@ -12,21 +12,26 @@ description: |-
 
 {{ tffile .ExampleFile }}
 
-{{ .SchemaMarkdown | trimspace }}
+### Streaming operation assignment
 
-{{ if .HasImport -}}
-## Panorama and Conjur Assignments
+{{ tffile "examples/resources/thousandeyes_connector_assignment/streaming.tf" }}
+
+### Panorama and Conjur assignments
 
 Set `connector_type` to `panorama` or `conjur` to manage assignments for those connector types:
 {{ tffile "examples/resources/thousandeyes_connector_assignment/panorama.tf" }}
 {{ tffile "examples/resources/thousandeyes_connector_assignment/conjur.tf" }}
 
-Do not manage the same relationship with this resource and `thousandeyes_operation_connector_assignment`.
+{{ .SchemaMarkdown | trimspace }}
 
+{{ if .HasImport -}}
 ## Import
-Generic assignments use the connector ID. Panorama and Conjur assignments use `<connector-type>/<connector-id>`.
+
+Generic assignments use the connector ID. Panorama, Conjur, and streaming assignments use `<connector-type>/<connector-id>`.
 {{ tffile "examples/resources/thousandeyes_connector_assignment/import.tf" }}
 
-Using `terraform import` command.
+Use `splunk-hec/<id>` or `opentelemetry/<id>` to import assignments for a streaming connector.
+
+With the `terraform import` command:
 {{ codefile "shell" .ImportFile }}
 {{- end }}

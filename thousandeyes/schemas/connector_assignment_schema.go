@@ -8,7 +8,7 @@ import (
 var ConnectorAssignmentSchema = map[string]*schema.Schema{
 	"id": {
 		Type:        schema.TypeString,
-		Description: "The ID of this resource. Matches `connector_id` for generic connectors and `<connector_type>/<connector_id>` for Panorama and Conjur connectors.",
+		Description: "The ID of this resource. Matches `connector_id` for generic and streaming connectors and `<connector_type>/<connector_id>` for Panorama and Conjur connectors.",
 		Computed:    true,
 	},
 	"connector_id": {
@@ -18,20 +18,19 @@ var ConnectorAssignmentSchema = map[string]*schema.Schema{
 		ForceNew:    true,
 	},
 	"connector_type": {
-		Type:        schema.TypeString,
-		Description: "The connector type. Supported values are generic, panorama, and conjur.",
-		Optional:    true,
-		Default:     "generic",
-		ForceNew:    true,
-		ValidateFunc: validation.StringInSlice([]string{
-			"generic",
-			"panorama",
-			"conjur",
-		}, false),
+		Type:         schema.TypeString,
+		Description:  "The connector type. Supported values are generic, splunk-hec, opentelemetry, panorama, and conjur.",
+		Optional:     true,
+		Default:      "generic",
+		ForceNew:     true,
+		ValidateFunc: validation.StringInSlice([]string{"generic", "splunk-hec", "opentelemetry", "panorama", "conjur"}, false),
+		DiffSuppressFunc: func(_, old, new string, _ *schema.ResourceData) bool {
+			return old == "" && new == "generic"
+		},
 	},
 	"operation_ids": {
 		Type:        schema.TypeSet,
-		Description: "The operation IDs assigned to the connector. This list is authoritative and replaces all existing assignments on apply.",
+		Description: "The operation IDs assigned to the connector. This set replaces all existing assignments on apply. Streaming connectors support at most one operation.",
 		Required:    true,
 		Elem: &schema.Schema{
 			Type:         schema.TypeString,
