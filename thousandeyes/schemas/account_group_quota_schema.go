@@ -3,7 +3,7 @@ package schemas
 import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v4/usage"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/usage"
 )
 
 // Structs used for mapping
