@@ -3,12 +3,14 @@ package thousandeyes
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
 	"github.com/stretchr/testify/require"
 	"github.com/thousandeyes/thousandeyes-sdk-go/v5/client"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v5/tests"
 )
 
 type ResourceType struct {
@@ -63,4 +65,33 @@ func TestProviderInternalValidate(t *testing.T) {
 	if err := Provider().InternalValidate(); err != nil {
 		t.Fatalf("provider internal validation failed: %v", err)
 	}
+}
+
+func TestProviderUserAgentIncludesBuildVersion(t *testing.T) {
+	const releaseVersion = "3.5.0"
+	previousVersion := providerVersion
+	providerVersion = releaseVersion
+	t.Cleanup(func() { providerVersion = previousVersion })
+
+	var capturedUserAgent string
+
+	provider := Provider()
+	provider.TerraformVersion = "1.12.2"
+	resourceData := schema.TestResourceDataRaw(t, provider.Schema, map[string]interface{}{
+		"token":        "test-token",
+		"api_endpoint": "https://api.invalid/v7",
+	})
+	configuredClient, diags := provider.ConfigureContextFunc(context.Background(), resourceData)
+	require.False(t, diags.HasError(), "Error configuring client: %v", diags)
+
+	apiClient := configuredClient.(*client.APIClient)
+	apiClient.GetConfig().HTTPClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		capturedUserAgent = r.Header.Get("User-Agent")
+		return jsonResponse(http.StatusNotFound, "{}"), nil
+	})
+	api := (*tests.HTTPServerTestsAPIService)(&apiClient.Common)
+	_, _, _ = api.GetHttpServerTest("test-id").Execute()
+	require.Contains(t, capturedUserAgent, "Terraform/1.12.2")
+	require.Contains(t, capturedUserAgent, "Terraform-Plugin-SDK/")
+	require.Contains(t, capturedUserAgent, "ThousandEyes-Terraform-Provider/"+releaseVersion)
 }
