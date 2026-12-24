@@ -76,6 +76,7 @@ func Provider() *schema.Provider {
 			"thousandeyes_tag":                              resourceTag(),
 			"thousandeyes_tag_assignment":                   resourceTagAssignment(),
 			"thousandeyes_account_group":                    resourceAccountGroup(),
+			"thousandeyes_account_group_quota":              resourceAccountGroupQuota(),
 			"thousandeyes_user":                             resourceUser(),
 			"thousandeyes_role":                             resourceRole(),
 			"thousandeyes_connector":                        resourceConnector(),
