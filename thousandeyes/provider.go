@@ -11,6 +11,9 @@ import (
 	"github.com/thousandeyes/thousandeyes-sdk-go/v5/client"
 )
 
+// providerVersion is set from the release tag by GoReleaser.
+var providerVersion = "dev"
+
 type accountGroupIdKeyType string
 
 const accountGroupIdKey accountGroupIdKeyType = "aid"
@@ -23,7 +26,7 @@ func New() func() *schema.Provider {
 
 // Provider for module
 func Provider() *schema.Provider {
-	return &schema.Provider{
+	provider := &schema.Provider{
 		Schema: map[string]*schema.Schema{
 			"token": {
 				Type:        schema.TypeString,
@@ -102,11 +105,15 @@ func Provider() *schema.Provider {
 			"thousandeyes_endpoint_dynamic_test":   dataSourceThousandeyesEndpointDynamicTest(),
 			"thousandeyes_tag":                     dataSourceThousandEyesTag(),
 		},
-		ConfigureContextFunc: providerConfigureWithContext,
 	}
+	provider.ConfigureContextFunc = func(ctx context.Context, d *schema.ResourceData) (interface{}, diag.Diagnostics) {
+		userAgent := provider.UserAgent("ThousandEyes-Terraform-Provider", providerVersion)
+		return providerConfigureWithContext(ctx, d, userAgent)
+	}
+	return provider
 }
 
-func providerConfigureWithContext(_ context.Context, d *schema.ResourceData) (interface{}, diag.Diagnostics) {
+func providerConfigureWithContext(_ context.Context, d *schema.ResourceData, userAgent string) (interface{}, diag.Diagnostics) {
 	log.Println("[INFO] Initializing ThousandEyes client")
 
 	// set AID to context
@@ -115,7 +122,7 @@ func providerConfigureWithContext(_ context.Context, d *schema.ResourceData) (in
 	configuration := &client.Configuration{
 		AuthToken: d.Get("token").(string),
 		Debug:     d.Get("api_sdk_logs_enabled").(bool),
-		UserAgent: "ThousandEyes Terraform Provider",
+		UserAgent: userAgent,
 		ServerURL: d.Get("api_endpoint").(string),
 		HTTPClient: &http.Client{
 			Timeout:   time.Second * time.Duration(d.Get("timeout").(int)),
