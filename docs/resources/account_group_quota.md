@@ -7,11 +7,9 @@ description: |-
 
 # thousandeyes_account_group_quota (Resource)
 
-Manages a quota assignment for one account group within an organization. The resource uses the ThousandEyes Quotas API to assign, read, update, and remove the quota. Assigning or removing a quota is scoped to the configured organization and account group; other account-group assignments are preserved.
+Manages a quota assignment for one account group within an organization. The resource assigns, reads, updates, and removes the quota for the configured organization and account group while preserving other account-group assignments.
 
-The API token must have the `Edit organization and account group quotas` management permission. The `GET /quotas` operation used to refresh state also requires this permission. A token without the permission will receive an actionable insufficient-permissions error.
-
-`GET /quotas` may omit `organizationQuota` or `orgId`. Create and update skip the Account Groups API only when the exact account-group assignment includes this organization ID. An organization ID on a different quota object is not enough. When the target assignment omits `orgId`, or the assignment is not yet present, the provider verifies the exact account group and organization with `GET /account-groups` (list account groups) before assigning, so a write cannot succeed and then fail during refresh. That call requires permission to list account groups. If the list cannot confirm the group and organization, the provider falls back to `GET /account-groups/{id}`, which requires the `View all account groups settings` permission. If GET /quotas returns more than one match for the account group, or ownership cannot be verified, the provider returns an error and leaves existing Terraform state unchanged.
+The API token must have the `Edit organization and account group quotas` management permission. A token without this permission will receive an actionable insufficient-permissions error.
 
 ## Example Usage
 

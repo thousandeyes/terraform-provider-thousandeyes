@@ -2,7 +2,6 @@ package thousandeyes
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -11,9 +10,8 @@ import (
 	"github.com/thousandeyes/terraform-provider-thousandeyes/thousandeyes/schemas"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v5/administrative"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v5/client"
-	"github.com/thousandeyes/thousandeyes-sdk-go/v5/usage"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/client"
+	"github.com/thousandeyes/thousandeyes-sdk-go/v4/usage"
 )
 
 func resourceAccountGroupQuota() *schema.Resource {
@@ -26,7 +24,7 @@ func resourceAccountGroupQuota() *schema.Resource {
 		Importer: &schema.ResourceImporter{
 			StateContext: resourceAccountGroupQuotaImport,
 		},
-		Description: "Manages a quota assignment for one account group within an organization. The resource uses the ThousandEyes Quotas API to assign, read, update, and remove the quota. Assigning or removing a quota is scoped to the configured organization and account group; other account-group assignments are preserved.\n\nThe API token must have the `Edit organization and account group quotas` management permission. The `GET /quotas` operation used to refresh state also requires this permission. A token without the permission will receive an actionable insufficient-permissions error.\n\n`GET /quotas` may omit `organizationQuota` or `orgId`. Create and update skip the Account Groups API only when the exact account-group assignment includes this organization ID. An organization ID on a different quota object is not enough. When the target assignment omits `orgId`, or the assignment is not yet present, the provider verifies the exact account group and organization with `GET /account-groups` (list account groups) before assigning, so a write cannot succeed and then fail during refresh. That call requires permission to list account groups. If the list cannot confirm the group and organization, the provider falls back to `GET /account-groups/{id}`, which requires the `View all account groups settings` permission. If GET /quotas returns more than one match for the account group, or ownership cannot be verified, the provider returns an error and leaves existing Terraform state unchanged.",
+		Description: "Manages a quota assignment for one account group within an organization. The resource assigns, reads, updates, and removes the quota for the configured organization and account group while preserving other account-group assignments.\n\nThe API token must have the `Edit organization and account group quotas` management permission. Import IDs use the format `<organization_id>/<account_group_id>`.",
 	}
 	return &resource
 }
@@ -37,9 +35,6 @@ func resourceAccountGroupQuotaCreate(d *schema.ResourceData, m interface{}) erro
 	accountGroupID := d.Get("account_group_id").(string)
 	log.Printf("[INFO] Assigning ThousandEyes quota to account group %s in organization %s", accountGroupID, orgID)
 
-	if err := verifyAccountGroupQuotaBeforeWrite(apiClient, orgID, accountGroupID); err != nil {
-		return err
-	}
 	if err := assignAccountGroupQuota(apiClient, orgID, accountGroupID, int64(d.Get("value").(int))); err != nil {
 		return err
 	}
@@ -60,7 +55,7 @@ func resourceAccountGroupQuotaRead(d *schema.ResourceData, m interface{}) error 
 		return err
 	}
 
-	assignment, ok, err := lookupAccountGroupQuotaAssignment(apiClient, resp, orgID, accountGroupID)
+	assignment, ok, err := lookupAccountGroupQuotaAssignment(resp, accountGroupID)
 	if err != nil {
 		return err
 	}
@@ -91,9 +86,6 @@ func resourceAccountGroupQuotaUpdate(d *schema.ResourceData, m interface{}) erro
 	accountGroupID := d.Get("account_group_id").(string)
 	log.Printf("[INFO] Updating ThousandEyes quota assignment for account group %s in organization %s", accountGroupID, orgID)
 
-	if err := verifyAccountGroupQuotaBeforeWrite(apiClient, orgID, accountGroupID); err != nil {
-		return err
-	}
 	if err := assignAccountGroupQuota(apiClient, orgID, accountGroupID, int64(d.Get("value").(int))); err != nil {
 		return err
 	}
@@ -186,176 +178,29 @@ func readAccountGroupQuotas(apiClient *client.APIClient) (*usage.Quotas, error) 
 	return resp, nil
 }
 
-// verifyAccountGroupQuotaBeforeWrite skips the Account Groups API only when
-// matchAccountGroupQuotaAssignment uniquely verifies this account group under the
-// configured organization ID — the same match refresh uses. An organization ID on a
-// different quota object is not enough. If the target assignment omits orgId, or is
-// not yet present, ownership is verified before assign so a write cannot succeed and
-// then fail during refresh. Multiple matches for the same account group are ambiguous
-// and block the write.
-func verifyAccountGroupQuotaBeforeWrite(apiClient *client.APIClient, orgID, accountGroupID string) error {
-	quotas, err := readAccountGroupQuotas(apiClient)
-	if err != nil {
-		return err
-	}
-	_, orgVerified, found, err := matchAccountGroupQuotaAssignment(quotas, orgID, accountGroupID)
-	if err != nil {
-		return fmt.Errorf("quota assignment for organization %s and account group %s cannot be assigned because the match is ambiguous: %w", orgID, accountGroupID, err)
-	}
-	if found && orgVerified {
-		return nil
-	}
-	return verifyAccountGroupQuotaOwnership(apiClient, orgID, accountGroupID)
-}
-
-func accountGroupsAPI(apiClient *client.APIClient) *administrative.AccountGroupsAPIService {
-	return (*administrative.AccountGroupsAPIService)(&apiClient.Common)
-}
-
-// lookupAccountGroupQuotaAssignment returns the assignment for orgID/accountGroupID.
-// GET /quotas may omit organizationQuota or orgId. In that case ownership is verified
-// through the Account Groups API before the assignment is treated as a match. Multiple
-// matches for the same account group are ambiguous. If ownership cannot be verified,
-// an error is returned so Terraform state is left unchanged.
-func lookupAccountGroupQuotaAssignment(apiClient *client.APIClient, quotas *usage.Quotas, orgID, accountGroupID string) (usage.AccountGroupQuota, bool, error) {
-	assignment, orgVerified, found, err := matchAccountGroupQuotaAssignment(quotas, orgID, accountGroupID)
-	if err != nil {
-		return usage.AccountGroupQuota{}, false, fmt.Errorf("quota assignment for organization %s and account group %s cannot be matched because the match is ambiguous: %w", orgID, accountGroupID, err)
-	}
-	if !found {
-		return usage.AccountGroupQuota{}, false, nil
-	}
-	if orgVerified {
-		return assignment, true, nil
-	}
-
-	accountGroupOrgID, err := accountGroupOrganizationID(apiClient, accountGroupID)
-	if err != nil {
-		return usage.AccountGroupQuota{}, false, fmt.Errorf("quota assignment for organization %s and account group %s cannot be matched because organization ownership could not be verified: %w", orgID, accountGroupID, err)
-	}
-	if accountGroupOrgID != orgID {
-		return usage.AccountGroupQuota{}, false, nil
-	}
-	return assignment, true, nil
-}
-
-func matchAccountGroupQuotaAssignment(quotas *usage.Quotas, orgID, accountGroupID string) (usage.AccountGroupQuota, bool, bool, error) {
+// lookupAccountGroupQuotaAssignment finds the account-group assignment by its
+// globally unique account-group ID. The API validates the org/account-group pair
+// when assigning or unassigning the quota.
+func lookupAccountGroupQuotaAssignment(quotas *usage.Quotas, accountGroupID string) (usage.AccountGroupQuota, bool, error) {
 	if quotas == nil {
-		return usage.AccountGroupQuota{}, false, false, nil
+		return usage.AccountGroupQuota{}, false, nil
 	}
 
-	var verified []usage.AccountGroupQuota
-	var unverified []usage.AccountGroupQuota
+	var matches []usage.AccountGroupQuota
 	for _, quota := range quotas.GetQuotas() {
-		quotaOrgID, orgKnown := accountGroupQuotaOrganizationID(quota)
 		for _, assignment := range quota.GetAccountGroupQuotas() {
-			if assignment.GetAid() != accountGroupID {
-				continue
+			if assignment.GetAid() == accountGroupID {
+				matches = append(matches, assignment)
 			}
-			if orgKnown {
-				if quotaOrgID == orgID {
-					verified = append(verified, assignment)
-				}
-				continue
-			}
-			unverified = append(unverified, assignment)
 		}
 	}
-	if len(verified)+len(unverified) > 1 {
-		return usage.AccountGroupQuota{}, false, false, errAmbiguousAccountGroupQuotaAssignment
+	if len(matches) > 1 {
+		return usage.AccountGroupQuota{}, false, fmt.Errorf("GET /quotas returned multiple assignments for account group %s", accountGroupID)
 	}
-	if len(verified) == 1 {
-		return verified[0], true, true, nil
+	if len(matches) == 1 {
+		return matches[0], true, nil
 	}
-	if len(unverified) == 1 {
-		return unverified[0], false, true, nil
-	}
-	return usage.AccountGroupQuota{}, false, false, nil
-}
-
-func accountGroupQuotaOrganizationID(quota usage.Quota) (string, bool) {
-	organizationQuota, ok := quota.GetOrganizationQuotaOk()
-	if !ok || organizationQuota == nil || !organizationQuota.HasOrgId() {
-		return "", false
-	}
-	orgID := organizationQuota.GetOrgId()
-	if orgID == "" {
-		return "", false
-	}
-	return orgID, true
-}
-
-var (
-	errAccountGroupOrganizationOmitted      = errors.New("account group response did not include an organization ID")
-	errAmbiguousAccountGroupQuotaAssignment = errors.New("GET /quotas returned multiple matches for this account group")
-)
-
-func verifyAccountGroupQuotaOwnership(apiClient *client.APIClient, orgID, accountGroupID string) error {
-	got, err := accountGroupOrganizationID(apiClient, accountGroupID)
-	if err != nil {
-		return fmt.Errorf("quota assignment for organization %s and account group %s cannot be assigned because organization ownership could not be verified: %w", orgID, accountGroupID, err)
-	}
-	if got != orgID {
-		return fmt.Errorf("account group %s belongs to organization %s, not %s", accountGroupID, got, orgID)
-	}
-	return nil
-}
-
-func accountGroupOrganizationID(apiClient *client.APIClient, accountGroupID string) (string, error) {
-	orgID, listErr := accountGroupOrganizationIDFromList(apiClient, accountGroupID)
-	if listErr == nil {
-		return orgID, nil
-	}
-	// Prefer GET /account-groups when it can confirm the exact group and organization.
-	// Use GET /account-groups/{id} only when the list cannot verify ownership.
-	orgID, getErr := accountGroupOrganizationIDFromGet(apiClient, accountGroupID)
-	if getErr == nil {
-		return orgID, nil
-	}
-	if errors.Is(listErr, errAccountGroupOrganizationOmitted) && errors.Is(getErr, errAccountGroupOrganizationOmitted) {
-		return "", errAccountGroupOrganizationOmitted
-	}
-	return "", fmt.Errorf("%w: %v", listErr, getErr)
-}
-
-func accountGroupOrganizationIDFromGet(apiClient *client.APIClient, accountGroupID string) (string, error) {
-	resp, httpResp, err := accountGroupsAPI(apiClient).GetAccountGroup(accountGroupID).Execute()
-	if err != nil {
-		if httpResp != nil && httpResp.StatusCode == http.StatusForbidden {
-			return "", fmt.Errorf("unable to verify organization ownership of account group %s: insufficient permissions; GET /account-groups/{id} requires the 'View all account groups settings' permission: %w", accountGroupID, err)
-		}
-		return "", fmt.Errorf("unable to verify organization ownership of account group %s: %w", accountGroupID, err)
-	}
-	if resp == nil {
-		return "", fmt.Errorf("account group %s response was empty", accountGroupID)
-	}
-	if resp.HasOrgId() && resp.GetOrgId() != "" {
-		return resp.GetOrgId(), nil
-	}
-	return "", errAccountGroupOrganizationOmitted
-}
-
-func accountGroupOrganizationIDFromList(apiClient *client.APIClient, accountGroupID string) (string, error) {
-	resp, httpResp, err := accountGroupsAPI(apiClient).GetAccountGroups().Execute()
-	if err != nil {
-		if httpResp != nil && httpResp.StatusCode == http.StatusForbidden {
-			return "", fmt.Errorf("unable to verify organization ownership of account group %s from the account group list: insufficient permissions: %w", accountGroupID, err)
-		}
-		return "", fmt.Errorf("unable to verify organization ownership of account group %s from the account group list: %w", accountGroupID, err)
-	}
-	if resp == nil {
-		return "", fmt.Errorf("account group list response was empty")
-	}
-	for _, group := range resp.GetAccountGroups() {
-		if group.GetAid() != accountGroupID {
-			continue
-		}
-		if group.HasOrgId() && group.GetOrgId() != "" {
-			return group.GetOrgId(), nil
-		}
-		return "", errAccountGroupOrganizationOmitted
-	}
-	return "", fmt.Errorf("account group %s was not found in the account group list", accountGroupID)
+	return usage.AccountGroupQuota{}, false, nil
 }
 
 func accountGroupQuotaIdentifiers(d *schema.ResourceData) (string, string, error) {
