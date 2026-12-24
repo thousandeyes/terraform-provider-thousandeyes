@@ -5,7 +5,7 @@ subcategory: ""
 description: |-
   Manages a set of test assignments on one existing alert suppression window in the configured account group.
   The resource preserves the window's schedule, settings, and test associations outside its managed set. Adding an already associated test to test_ids brings that association under Terraform management. Keep one assignment resource per window so the same test association is not managed twice.
-  Refresh detects missing associations, and the next apply restores any IDs still listed in test_ids. Removing IDs from test_ids or destroying this resource detaches only IDs previously in test_ids. The window itself is never deleted. Changing window_id replaces the assignment resource.
+  Refresh detects missing managed associations, and the next apply restores any still listed in test_ids. Removing IDs from test_ids or destroying this resource detaches only its managed tests. The window itself is never deleted. Changing window_id replaces the assignment resource.
   The provider serializes writes to the same window within a single provider process. The API replaces the test list as a whole, so avoid concurrent writes to the same window from separate Terraform runs or other clients.
 ---
 
