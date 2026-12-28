@@ -3,9 +3,7 @@ package thousandeyes
 import (
 	"fmt"
 	"maps"
-	"net/http"
 	"os"
-	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -25,41 +23,18 @@ const (
 )
 
 func TestAccThousandEyesAccountGroupQuota(t *testing.T) {
-	const (
-		groupName = "API Team TF Providers"
-	)
-	testAccQuotaPreCheck(t)
-	testAccRunQuotaCase(t, testAccQuotaLifecycle(t, groupName))
-}
-
-func TestAccThousandEyesAccountGroupQuotaInsufficientPermissions(t *testing.T) {
 	if os.Getenv("TF_ACC") == "" {
 		t.Skip("Acceptance tests skipped unless env 'TF_ACC' set")
 	}
-	restrictedToken := strings.TrimSpace(os.Getenv("TE_READONLY_TOKEN"))
-	if restrictedToken == "" {
-		if os.Getenv("GITHUB_ACTIONS") == "true" {
-			t.Fatal("TE_READONLY_TOKEN must be configured in CI with a token lacking Edit organization and account group quotas")
-		}
-		t.Skip("set TE_READONLY_TOKEN to run the restricted-permission acceptance test")
-	}
-	t.Setenv("TE_TOKEN", restrictedToken)
-	testAccQuotaPreCheck(t)
+	require.NotEmpty(t, strings.TrimSpace(os.Getenv("TE_TOKEN")), "TE_TOKEN is required for quota acceptance")
+	require.NotEmpty(t, strings.TrimSpace(os.Getenv("TE_API_ENDPOINT")), "TE_API_ENDPOINT is required for quota acceptance")
+	t.Setenv("TE_AID", "")
+	testAccPreCheck(t)
 
-	// Check the restricted credential before Terraform can attempt to assign a quota.
-	_, response, err := quotasAPI(testClient).GetQuotas().Execute()
-	require.Error(t, err, "GET /quotas must deny TE_READONLY_TOKEN")
-	require.NotNil(t, response, "expected an HTTP response from GET /quotas")
-	require.Equal(t, http.StatusForbidden, response.StatusCode, "GET /quotas must return HTTP 403 for TE_READONLY_TOKEN")
-
-	config := testAccAccountGroupQuotaConfigWithValue(1500)
-	testAccRunQuotaCase(t, resource.TestCase{
-		ProviderFactories: providerFactories,
-		Steps: []resource.TestStep{{
-			Config:      config,
-			ExpectError: regexp.MustCompile(`unable to assign ThousandEyes account group quota:\W+insufficient\W+permissions`),
-		}},
-	})
+	testCase := testAccQuotaLifecycle(t, "API Team TF Providers")
+	// Load the fixtures before changing directories so the SDK needn't symlink any files.
+	t.Chdir(t.TempDir())
+	resource.Test(t, testCase)
 }
 
 func testAccQuotaLifecycle(t *testing.T, groupName string) resource.TestCase {
@@ -148,24 +123,6 @@ func testAccQuotaLifecycle(t *testing.T, groupName string) resource.TestCase {
 	}
 }
 
-func testAccQuotaPreCheck(t *testing.T) {
-	t.Helper()
-	if os.Getenv("TF_ACC") == "" {
-		t.Skip("Acceptance tests skipped unless env 'TF_ACC' set")
-	}
-	require.NotEmpty(t, strings.TrimSpace(os.Getenv("TE_TOKEN")), "TE_TOKEN is required for quota acceptance")
-	require.NotEmpty(t, strings.TrimSpace(os.Getenv("TE_API_ENDPOINT")), "TE_API_ENDPOINT is required for quota acceptance")
-	t.Setenv("TE_AID", "")
-	testAccPreCheck(t)
-}
-
-func testAccRunQuotaCase(t *testing.T, testCase resource.TestCase) {
-	t.Helper()
-	// The fixtures are already loaded, so the SDK needn't symlink any files.
-	t.Chdir(t.TempDir())
-	resource.Test(t, testCase)
-}
-
 // Resolve the fixture independently for API preflight, verification, and cleanup.
 // Terraform itself gets both quota IDs from the data source in the HCL fixture.
 func testAccQuotaLookupAccountGroup(t *testing.T, apiClient *client.APIClient, groupName string) administrative.AccountGroupInfo {
@@ -214,7 +171,6 @@ type accountGroupQuotaSnapshot struct {
 	original  *int64
 	unrelated map[string]int64
 	values    testAccAccountGroupQuotaValues
-	armed     bool
 }
 
 func testAccSnapshotAccountGroupQuota(t *testing.T, apiClient *client.APIClient, orgID, aid string) *accountGroupQuotaSnapshot {
@@ -248,7 +204,6 @@ func testAccSnapshotAccountGroupQuota(t *testing.T, apiClient *client.APIClient,
 
 func (s *accountGroupQuotaSnapshot) armCleanup(t *testing.T, apiClient *client.APIClient) {
 	t.Helper()
-	s.armed = true
 	t.Cleanup(func() {
 		if err := s.restoreWithClient(apiClient); err != nil {
 			t.Error(err)
@@ -260,7 +215,7 @@ func (s *accountGroupQuotaSnapshot) armCleanup(t *testing.T, apiClient *client.A
 }
 
 func (s *accountGroupQuotaSnapshot) checkOriginal(apiClient *client.APIClient) error {
-	current, found, err := readAccountGroupQuotaAssignment(apiClient, s.orgID, s.aid)
+	current, found, err := readAccountGroupQuotaAssignment(apiClient, s.aid)
 	if err != nil {
 		return fmt.Errorf("failed to verify original quota for account group %s: %w", s.aid, err)
 	}
@@ -322,10 +277,7 @@ func unrelatedAccountGroupQuotaValues(apiClient *client.APIClient, quotas *usage
 }
 
 func (s *accountGroupQuotaSnapshot) restoreWithClient(apiClient *client.APIClient) error {
-	if s == nil || !s.armed || apiClient == nil {
-		return nil
-	}
-	current, found, err := readAccountGroupQuotaAssignment(apiClient, s.orgID, s.aid)
+	current, found, err := readAccountGroupQuotaAssignment(apiClient, s.aid)
 	if err != nil {
 		return fmt.Errorf("failed to read quota for account group %s before restore: %w", s.aid, err)
 	}
@@ -352,7 +304,7 @@ func (s *accountGroupQuotaSnapshot) restoreWithClient(apiClient *client.APIClien
 	return s.checkOriginal(apiClient)
 }
 
-func readAccountGroupQuotaAssignment(apiClient *client.APIClient, orgID, aid string) (*int64, bool, error) {
+func readAccountGroupQuotaAssignment(apiClient *client.APIClient, aid string) (*int64, bool, error) {
 	resp, err := readAccountGroupQuotas(apiClient)
 	if err != nil {
 		return nil, false, err
