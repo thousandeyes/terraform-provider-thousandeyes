@@ -36,5 +36,7 @@ resource "thousandeyes_http_server" "thousandeyes_http_test" {
 
 - `aid` (String) The unique ID for the account group.
 - `id` (String) The ID of this resource.
+- `org_id` (String) The ID for the organization associated with the account group.
+- `organization_name` (String) The name of the organization associated with the account group.
 
 

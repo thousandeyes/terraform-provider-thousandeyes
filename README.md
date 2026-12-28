@@ -96,6 +96,7 @@ When `account_group_id` (or `TE_AID`) is configured, the lookup is scoped to tha
 - [X] tags
 - [X] tag assignments
 - [X] account groups
+- [X] account group quotas
 - [X] users
 - [X] roles
 - [X] dashboards
